@@ -1,5 +1,7 @@
 # 桃子果冻 · Peach Jelly (WebGPU Material Study)
 
+> **在线体验（Live Demo）**：[点击直接打开 桃子果冻 WebGPU 页面](https://l926361.github.io/peach-jelly-webgpu/)（需较新版 Chrome / Edge 并开启硬件加速）
+
 单文件零依赖 WebGPU 软体物理与光学材质研究页面（Material Study Specimen Sheet）。
 
 ## 核心特性
