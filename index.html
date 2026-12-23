@@ -1,0 +1,3365 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>桃子果冻 · Peach Jelly — WebGPU Material Study</title>
+<style>
+  :root {
+    --paper: #f4f1ea;
+    --paper-card: rgba(251, 249, 244, 0.86);
+    --ink: #23201c;
+    --ink-muted: #6e675e;
+    --rule: rgba(35, 32, 28, 0.13);
+    --accent: #c94e36;
+    --accent-soft: rgba(201, 78, 54, 0.12);
+    --mono: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+    --sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: 100%; height: 100%; overflow: hidden;
+    background: var(--paper);
+    color: var(--ink);
+    font-family: var(--sans);
+    user-select: none;
+    -webkit-user-select: none;
+  }
+
+  #canvas-wrap {
+    position: fixed; inset: 0;
+    background: radial-gradient(circle at 50% 42%, #faf8f2 0%, #ede8dc 100%);
+  }
+  canvas {
+    display: block; width: 100%; height: 100%;
+    cursor: grab;
+  }
+  canvas.dragging { cursor: grabbing; }
+
+  /* Specimen Sheet HUD */
+  .sheet-header {
+    position: fixed; top: 16px; left: 20px; right: 20px;
+    display: flex; justify-content: space-between; align-items: flex-start;
+    flex-wrap: wrap; gap: 10px;
+    pointer-events: none;
+    z-index: 10;
+  }
+  .specimen-title {
+    pointer-events: auto;
+    background: var(--paper-card);
+    backdrop-filter: blur(12px);
+    border: 1px solid var(--rule);
+    padding: 12px 16px;
+    border-radius: 6px;
+    box-shadow: 0 2px 12px rgba(35, 32, 28, 0.05);
+  }
+  .specimen-eyebrow {
+    font-family: var(--mono);
+    font-size: 10px;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: var(--ink-muted);
+    display: flex; align-items: center; gap: 8px;
+  }
+  .specimen-eyebrow .dot {
+    width: 6px; height: 6px; border-radius: 50%;
+    background: var(--accent);
+    display: inline-block;
+  }
+  .specimen-title h1 {
+    font-size: 18px;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+    margin-top: 3px;
+    display: flex; align-items: baseline; gap: 8px;
+  }
+  .specimen-title h1 span {
+    font-family: var(--mono);
+    font-size: 11px;
+    font-weight: 400;
+    color: var(--ink-muted);
+  }
+  .specimen-sub {
+    font-size: 11.5px;
+    color: var(--ink-muted);
+    margin-top: 4px;
+  }
+
+  /* Telemetry bar */
+  .telemetry {
+    pointer-events: auto;
+    display: flex; gap: 1px;
+    background: var(--rule);
+    border: 1px solid var(--rule);
+    border-radius: 6px;
+    overflow: hidden;
+    box-shadow: 0 2px 12px rgba(35, 32, 28, 0.05);
+  }
+  .metric {
+    background: var(--paper-card);
+    backdrop-filter: blur(12px);
+    padding: 9px 14px;
+    min-width: 92px;
+  }
+  .metric-label {
+    font-family: var(--mono);
+    font-size: 9.5px;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    color: var(--ink-muted);
+  }
+  .metric-val {
+    font-family: var(--mono);
+    font-size: 15px;
+    font-weight: 600;
+    margin-top: 2px;
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* Control Dock (Specimen Notes Card) */
+  .panel {
+    position: fixed;
+    left: 22px; bottom: 20px;
+    width: 336px;
+    background: var(--paper-card);
+    backdrop-filter: blur(14px);
+    border: 1px solid var(--rule);
+    border-radius: 8px;
+    padding: 14px 15px;
+    box-shadow: 0 6px 24px rgba(35, 32, 28, 0.08);
+    z-index: 10;
+    display: flex; flex-direction: column; gap: 12px;
+  }
+  .section-label {
+    font-family: var(--mono);
+    font-size: 10px;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: var(--ink-muted);
+    margin-bottom: 6px;
+    display: flex; justify-content: space-between;
+  }
+
+  .segmented {
+    display: grid; grid-template-columns: repeat(3, 1fr);
+    gap: 4px;
+    background: rgba(35, 32, 28, 0.05);
+    padding: 3px;
+    border-radius: 6px;
+  }
+  .seg-btn {
+    border: none; background: transparent;
+    padding: 6px 5px;
+    font-size: 11.5px; font-weight: 500;
+    color: var(--ink-muted);
+    border-radius: 4px;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: all 0.15s ease;
+  }
+  .seg-btn:hover { color: var(--ink); }
+  .seg-btn.active {
+    background: #fff;
+    color: var(--ink);
+    box-shadow: 0 1px 3px rgba(35, 32, 28, 0.12);
+  }
+
+  .btn-grid {
+    display: grid; grid-template-columns: repeat(3, 1fr);
+    gap: 6px;
+  }
+  .btn {
+    appearance: none;
+    border: 1px solid var(--rule);
+    background: rgba(255, 255, 255, 0.72);
+    color: var(--ink);
+    font-size: 12px; font-weight: 500;
+    padding: 7px 6px;
+    border-radius: 5px;
+    cursor: pointer;
+    transition: all 0.14s ease;
+    text-align: center;
+    white-space: nowrap;
+  }
+  .btn:hover {
+    background: #fff;
+    border-color: rgba(35, 32, 28, 0.28);
+  }
+  .btn:active { transform: translateY(1px); }
+  .btn.active {
+    background: var(--ink);
+    color: #fff;
+    border-color: var(--ink);
+  }
+  .btn.accent {
+    border-color: rgba(201, 78, 54, 0.35);
+    color: var(--accent);
+    background: var(--accent-soft);
+  }
+  .btn.accent:hover {
+    background: rgba(201, 78, 54, 0.18);
+  }
+
+  .slider-row {
+    display: flex; flex-direction: column; gap: 4px;
+  }
+  .slider-head {
+    display: flex; justify-content: space-between; align-items: center;
+    font-size: 12px;
+  }
+  .slider-head .val {
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--ink-muted);
+  }
+  input[type="range"] {
+    width: 100%;
+    accent-color: var(--ink);
+    height: 4px;
+    cursor: pointer;
+  }
+
+  .footer-hint {
+    position: fixed;
+    right: 22px; bottom: 20px;
+    background: var(--paper-card);
+    backdrop-filter: blur(10px);
+    border: 1px solid var(--rule);
+    border-radius: 6px;
+    padding: 9px 13px;
+    font-size: 11.5px;
+    color: var(--ink-muted);
+    line-height: 1.55;
+    z-index: 10;
+    max-width: 330px;
+  }
+  .footer-hint b { color: var(--ink); font-weight: 600; }
+
+  #fallback {
+    position: fixed; inset: 0;
+    display: none;
+    align-items: center; justify-content: center;
+    background: var(--paper);
+    z-index: 100;
+    padding: 24px;
+  }
+  #fallback .box {
+    max-width: 480px;
+    background: #fff;
+    border: 1px solid var(--rule);
+    border-radius: 8px;
+    padding: 24px;
+    box-shadow: 0 10px 30px rgba(0,0,0,0.08);
+  }
+  #fallback h2 { font-size: 18px; margin-bottom: 10px; }
+  #fallback p { font-size: 13.5px; color: var(--ink-muted); line-height: 1.65; }
+  #fallback code { font-family: var(--mono); background: #f2efe9; padding: 2px 5px; border-radius: 3px; color: var(--ink); }
+
+  #loading {
+    position: fixed; inset: 0;
+    display: flex; align-items: center; justify-content: center;
+    background: var(--paper);
+    z-index: 50;
+    font-family: var(--mono);
+    font-size: 12.5px;
+    color: var(--ink-muted);
+    letter-spacing: 0.08em;
+    transition: opacity 0.35s ease;
+  }
+  #loading.hidden { opacity: 0; pointer-events: none; }
+</style>
+</head>
+<body>
+<div id="canvas-wrap">
+  <canvas id="gpu-canvas"></canvas>
+</div>
+
+<div id="loading">INITIALIZING SDF &amp; XPBD TETRAHEDRAL MESH...</div>
+
+<div id="fallback">
+  <div class="box">
+    <h2>WebGPU 不可用</h2>
+    <p id="fallback-msg">当前浏览器或图形驱动未启用 WebGPU。请使用较新版 Chrome / Edge，并确认已在设置中开启硬件加速。</p>
+  </div>
+</div>
+
+<header class="sheet-header">
+  <div class="specimen-title">
+    <div class="specimen-eyebrow"><span class="dot"></span> SPECIMEN NO. 04-PJ · MATERIAL STUDY</div>
+    <h1>桃子果冻 <span>Prunus persica · Hydrogel</span></h1>
+    <div class="specimen-sub" id="mesh-stats">XPBD 60 Hz × 10 substeps · 正在构建网格...</div>
+  </div>
+
+  <div class="telemetry">
+    <div class="metric">
+      <div class="metric-label">质量 Mass</div>
+      <div class="metric-val" id="val-mass">142 g</div>
+    </div>
+    <div class="metric">
+      <div class="metric-label">体积 Volume</div>
+      <div class="metric-val" id="val-vol">100.0%</div>
+    </div>
+    <div class="metric">
+      <div class="metric-label">抓取/粘附 Grip</div>
+      <div class="metric-val" id="val-grip">100%</div>
+    </div>
+    <div class="metric">
+      <div class="metric-label">帧率 FPS</div>
+      <div class="metric-val" id="val-fps">60</div>
+    </div>
+  </div>
+</header>
+
+<aside class="panel">
+  <div>
+    <div class="section-label"><span>品种 Cultivar</span><span id="cultivar-note">天鹅绒果皮</span></div>
+    <div class="segmented" id="cultivar-group">
+      <button class="seg-btn active" data-cultivar="0">黄桃 Yellow</button>
+      <button class="seg-btn" data-cultivar="1">白桃 White</button>
+      <button class="seg-btn" data-cultivar="2">油桃 Nectarine</button>
+    </div>
+  </div>
+
+  <div>
+    <div class="section-label"><span>实验操作 Controls</span><span id="pit-state-label">果核已粘附</span></div>
+    <div class="btn-grid">
+      <button class="btn" id="btn-nudge">微调 Nudge</button>
+      <button class="btn" id="btn-reset">重置 Reset</button>
+      <button class="btn accent" id="btn-pit">弹出果核</button>
+      <button class="btn" id="btn-pause">暂停 Pause</button>
+      <button class="btn" id="btn-slow">1/4 速度</button>
+      <button class="btn" id="btn-mesh">显示网格</button>
+    </div>
+  </div>
+
+  <div class="slider-row">
+    <div class="slider-head">
+      <span>刚度 Stiffness</span>
+      <span class="val" id="lbl-stiff">0.55</span>
+    </div>
+    <input type="range" id="sld-stiff" min="0.15" max="1.0" step="0.01" value="0.55" />
+  </div>
+
+  <div class="slider-row">
+    <div class="slider-head">
+      <span>阻尼 Damping</span>
+      <span class="val" id="lbl-damp">0.22</span>
+    </div>
+    <input type="range" id="sld-damp" min="0.02" max="0.80" step="0.01" value="0.22" />
+  </div>
+</aside>
+
+<div class="footer-hint">
+  <b>左键拖桃肉</b>：拉伸并施加扭转<br/>
+  <b>左键拖果核</b>：持续拉拽可由底至边剥离，松手可投掷<br/>
+  <b>拖空白处 / 滚轮</b>：旋转视角 / 缩放
+</div>
+
+<script type="module">
+// ============================================================================
+// 1. MATH UTILITIES (Vec3, Mat3, Mat4, Quat, Polar Decomposition)
+// ============================================================================
+const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+const smoothstep = (e0, e1, x) => {
+  const t = clamp((x - e0) / (e1 - e0), 0, 1);
+  return t * t * (3 - 2 * t);
+};
+const mix = (a, b, t) => a + (b - a) * t;
+const smin = (a, b, k) => {
+  const h = Math.max(k - Math.abs(a - b), 0.0) / k;
+  return Math.min(a, b) - h * h * k * 0.25;
+};
+const smax = (a, b, k) => -smin(-a, -b, k);
+
+function mat4Identity() {
+  const m = new Float32Array(16);
+  m[0] = m[5] = m[10] = m[15] = 1;
+  return m;
+}
+function mat4Multiply(out, a, b) {
+  for (let c = 0; c < 4; c++) {
+    const b0 = b[c * 4], b1 = b[c * 4 + 1], b2 = b[c * 4 + 2], b3 = b[c * 4 + 3];
+    out[c * 4]     = a[0] * b0 + a[4] * b1 + a[8]  * b2 + a[12] * b3;
+    out[c * 4 + 1] = a[1] * b0 + a[5] * b1 + a[9]  * b2 + a[13] * b3;
+    out[c * 4 + 2] = a[2] * b0 + a[6] * b1 + a[10] * b2 + a[14] * b3;
+    out[c * 4 + 3] = a[3] * b0 + a[7] * b1 + a[11] * b2 + a[15] * b3;
+  }
+  return out;
+}
+function mat4Perspective(out, fovy, aspect, near, far) {
+  const f = 1.0 / Math.tan(fovy * 0.5);
+  out.fill(0);
+  out[0] = f / aspect;
+  out[5] = f;
+  out[10] = far / (near - far);
+  out[11] = -1;
+  out[14] = (far * near) / (near - far);
+  return out;
+}
+function mat4Ortho(out, l, r, b, t, n, f) {
+  out.fill(0);
+  out[0] = 2 / (r - l);
+  out[5] = 2 / (t - b);
+  out[10] = 1 / (n - f);
+  out[12] = (l + r) / (l - r);
+  out[13] = (b + t) / (b - t);
+  out[14] = n / (n - f);
+  out[15] = 1;
+  return out;
+}
+function mat4LookAt(out, eye, target, up) {
+  let zx = eye[0] - target[0], zy = eye[1] - target[1], zz = eye[2] - target[2];
+  let len = Math.hypot(zx, zy, zz) || 1;
+  zx /= len; zy /= len; zz /= len;
+  let xx = up[1] * zz - up[2] * zy;
+  let xy = up[2] * zx - up[0] * zz;
+  let xz = up[0] * zy - up[1] * zx;
+  len = Math.hypot(xx, xy, xz);
+  if (len < 1e-6) { xx = 1; xy = 0; xz = 0; } else { xx /= len; xy /= len; xz /= len; }
+  const yx = zy * xz - zz * xy;
+  const yy = zz * xx - zx * xz;
+  const yz = zx * xy - zy * xx;
+  out[0] = xx; out[1] = yx; out[2] = zx; out[3] = 0;
+  out[4] = xy; out[5] = yy; out[6] = zy; out[7] = 0;
+  out[8] = xz; out[9] = yz; out[10] = zz; out[11] = 0;
+  out[12] = -(xx * eye[0] + xy * eye[1] + xz * eye[2]);
+  out[13] = -(yx * eye[0] + yy * eye[1] + yz * eye[2]);
+  out[14] = -(zx * eye[0] + zy * eye[1] + zz * eye[2]);
+  out[15] = 1;
+  return out;
+}
+function mat4Invert(out, m) {
+  const a00 = m[0], a01 = m[1], a02 = m[2], a03 = m[3];
+  const a10 = m[4], a11 = m[5], a12 = m[6], a13 = m[7];
+  const a20 = m[8], a21 = m[9], a22 = m[10], a23 = m[11];
+  const a30 = m[12], a31 = m[13], a32 = m[14], a33 = m[15];
+  const b00 = a00 * a11 - a01 * a10, b01 = a00 * a12 - a02 * a10;
+  const b02 = a00 * a13 - a03 * a10, b03 = a01 * a12 - a02 * a11;
+  const b04 = a01 * a13 - a03 * a11, b05 = a02 * a13 - a03 * a12;
+  const b06 = a20 * a31 - a21 * a30, b07 = a20 * a32 - a22 * a30;
+  const b08 = a20 * a33 - a23 * a30, b09 = a21 * a32 - a22 * a31;
+  const b10 = a21 * a33 - a23 * a31, b11 = a22 * a33 - a23 * a32;
+  let det = b00 * b11 - b01 * b10 + b02 * b09 + b03 * b08 - b04 * b07 + b05 * b06;
+  if (Math.abs(det) < 1e-10) return null;
+  det = 1.0 / det;
+  out[0]  = (a11 * b11 - a12 * b10 + a13 * b09) * det;
+  out[1]  = (a02 * b10 - a01 * b11 - a03 * b09) * det;
+  out[2]  = (a31 * b05 - a32 * b04 + a33 * b03) * det;
+  out[3]  = (a22 * b04 - a21 * b05 - a23 * b03) * det;
+  out[4]  = (a12 * b08 - a10 * b11 - a13 * b07) * det;
+  out[5]  = (a00 * b11 - a02 * b08 + a03 * b07) * det;
+  out[6]  = (a32 * b02 - a30 * b05 - a33 * b01) * det;
+  out[7]  = (a20 * b05 - a22 * b02 + a23 * b01) * det;
+  out[8]  = (a10 * b10 - a11 * b08 + a13 * b06) * det;
+  out[9]  = (a01 * b08 - a00 * b10 - a03 * b06) * det;
+  out[10] = (a30 * b04 - a31 * b02 + a33 * b00) * det;
+  out[11] = (a21 * b02 - a20 * b04 - a23 * b00) * det;
+  out[12] = (a11 * b07 - a10 * b09 - a12 * b06) * det;
+  out[13] = (a00 * b09 - a01 * b07 + a02 * b06) * det;
+  out[14] = (a31 * b01 - a30 * b03 - a32 * b00) * det;
+  out[15] = (a20 * b03 - a21 * b01 + a22 * b00) * det;
+  return out;
+}
+
+// Quaternion helpers [x, y, z, w]
+function quatToMat3(q, out) {
+  const x = q[0], y = q[1], z = q[2], w = q[3];
+  const xx = x * x, yy = y * y, zz = z * z;
+  const xy = x * y, xz = x * z, yz = y * z;
+  const wx = w * x, wy = w * y, wz = w * z;
+  out[0] = 1 - 2 * (yy + zz); out[1] = 2 * (xy - wz);     out[2] = 2 * (xz + wy);
+  out[3] = 2 * (xy + wz);     out[4] = 1 - 2 * (xx + zz); out[5] = 2 * (yz - wx);
+  out[6] = 2 * (xz - wy);     out[7] = 2 * (yz + wx);     out[8] = 1 - 2 * (xx + yy);
+}
+function quatNormalize(q) {
+  const l = Math.hypot(q[0], q[1], q[2], q[3]) || 1;
+  q[0] /= l; q[1] /= l; q[2] /= l; q[3] /= l;
+}
+function quatRotateVec(q, vx, vy, vz, out) {
+  const qx = q[0], qy = q[1], qz = q[2], qw = q[3];
+  const tx = 2 * (qy * vz - qz * vy);
+  const ty = 2 * (qz * vx - qx * vz);
+  const tz = 2 * (qx * vy - qy * vx);
+  out[0] = vx + qw * tx + (qy * tz - qz * ty);
+  out[1] = vy + qw * ty + (qz * tx - qx * tz);
+  out[2] = vz + qw * tz + (qx * ty - qy * tx);
+}
+function quatInvRotateVec(q, vx, vy, vz, out) {
+  const qx = -q[0], qy = -q[1], qz = -q[2], qw = q[3];
+  const tx = 2 * (qy * vz - qz * vy);
+  const ty = 2 * (qz * vx - qx * vz);
+  const tz = 2 * (qx * vy - qy * vx);
+  out[0] = vx + qw * tx + (qy * tz - qz * ty);
+  out[1] = vy + qw * ty + (qz * tx - qx * tz);
+  out[2] = vz + qw * tz + (qx * ty - qy * tx);
+}
+
+// Fast robust rotation extraction (Muller et al. 2016) from 3x3 matrix A (row-major)
+const _R = new Float32Array(9);
+function extractRotation(A, q, maxIter = 5) {
+  for (let iter = 0; iter < maxIter; iter++) {
+    quatToMat3(q, _R);
+    // R columns are r0=(R0,R3,R6), r1=(R1,R4,R7), r2=(R2,R5,R8)
+    // A columns are a0=(A0,A3,A6), a1=(A1,A4,A7), a2=(A2,A5,A8)
+    const c0x = _R[3] * A[6] - _R[6] * A[3];
+    const c0y = _R[6] * A[0] - _R[0] * A[6];
+    const c0z = _R[0] * A[3] - _R[3] * A[0];
+
+    const c1x = _R[4] * A[7] - _R[7] * A[4];
+    const c1y = _R[7] * A[1] - _R[1] * A[7];
+    const c1z = _R[1] * A[4] - _R[4] * A[1];
+
+    const c2x = _R[5] * A[8] - _R[8] * A[5];
+    const c2y = _R[8] * A[2] - _R[2] * A[8];
+    const c2z = _R[2] * A[5] - _R[5] * A[2];
+
+    const denom = Math.abs(
+      _R[0] * A[0] + _R[3] * A[3] + _R[6] * A[6] +
+      _R[1] * A[1] + _R[4] * A[4] + _R[7] * A[7] +
+      _R[2] * A[2] + _R[5] * A[5] + _R[8] * A[8]
+    ) + 1e-9;
+
+    const ox = (c0x + c1x + c2x) / denom;
+    const oy = (c0y + c1y + c2y) / denom;
+    const oz = (c0z + c1z + c2z) / denom;
+    const w = Math.hypot(ox, oy, oz);
+    if (w < 1e-6) break;
+    const half = 0.5 * w;
+    const s = Math.sin(half) / w;
+    const dq0 = ox * s, dq1 = oy * s, dq2 = oz * s, dq3 = Math.cos(half);
+    // q = dq * q
+    const qx = q[0], qy = q[1], qz = q[2], qw = q[3];
+    q[0] = dq3 * qx + dq0 * qw + dq1 * qz - dq2 * qy;
+    q[1] = dq3 * qy - dq0 * qz + dq1 * qw + dq2 * qx;
+    q[2] = dq3 * qz + dq0 * qy - dq1 * qx + dq2 * qw;
+    q[3] = dq3 * qw - dq0 * qx - dq1 * qy - dq2 * qz;
+    quatNormalize(q);
+  }
+}
+
+// ============================================================================
+// 2. PEACH & PIT SIGNED DISTANCE FIELDS (REST SPACE)
+// ============================================================================
+// Coordinate system:
+//   y = 0: studio floor
+//   y = CUT_Y (0.82): horizontal cut plane (cut-face UP, skin-side DOWN)
+//   x < 0: stem end (indented), x > 0: blossom tip (faint point)
+//   z > 0: suture crease side
+const CUT_Y = 0.82;
+const PIT_REST_CENTER = [0.0, CUT_Y - 0.03, 0.0];
+const PIT_AXES = [0.43, 0.24, 0.29]; // flattened almond, broad face parallel to cut plane
+
+function pitBaseSDF(lx, ly, lz) {
+  // Almond shape: blunt at -x (stem), slightly pointed at +x (blossom)
+  const taper = 1.0 - 0.16 * smoothstep(-0.1, 0.45, lx);
+  const ax = PIT_AXES[0];
+  const ay = PIT_AXES[1] * taper;
+  const az = PIT_AXES[2] * (0.94 + 0.06 * smoothstep(-0.35, 0.0, lx)) * taper;
+  const qx = lx / ax, qy = ly / ay, qz = lz / az;
+  const k0 = Math.hypot(qx, qy, qz);
+  const k1 = Math.hypot(qx / ax, qy / ay, qz / az) + 1e-6;
+  let d = k0 * (k0 - 1.0) / k1;
+  // Slight low keel along the rim (ly near 0)
+  const rim = Math.exp(-Math.pow(ly / 0.08, 2.0)) * smoothstep(0.15, 0.38, Math.hypot(lx, lz));
+  d -= 0.014 * rim;
+  // Tiny blossom point at +x tip
+  const tip = Math.exp(-((ly * ly + lz * lz) / 0.008)) * smoothstep(0.32, 0.44, lx);
+  d -= 0.022 * tip;
+  return d;
+}
+
+function pitCavitySDF(x, y, z) {
+  // Slightly oversized by 0.015 so pit seats comfortably inside jelly cavity
+  return pitBaseSDF(x - PIT_REST_CENTER[0], y - PIT_REST_CENTER[1], z - PIT_REST_CENTER[2]) - 0.016;
+}
+
+function peachOuterSDF(x, y, z) {
+  const cy = CUT_Y;
+  const dx = x;
+  const dy = y - cy;
+  const dz = z;
+
+  // Slightly elongated sphere (stem-to-blossom along x)
+  const rx = 1.08, ry = 0.86, rz = 0.96;
+  // Subtle blossom taper toward +x
+  const blossomTaper = 1.0 - 0.08 * smoothstep(0.25, 1.05, dx);
+  const qx = dx / rx;
+  const qy = dy / (ry * blossomTaper);
+  const qz = dz / (rz * blossomTaper);
+  const k0 = Math.hypot(qx, qy, qz);
+  const k1 = Math.hypot(qx / rx, qy / (ry * blossomTaper), qz / (rz * blossomTaper)) + 1e-6;
+  let d = k0 * (k0 - 1.0) / k1;
+
+  // Stem indentation at -x pole
+  const stemDist = Math.hypot(dy + 0.04, dz);
+  const stemMask = smoothstep(-0.62, -1.02, dx) * Math.exp(-stemDist * stemDist * 5.2);
+  d += 0.13 * stemMask;
+
+  // Faint pointed blossom tip at +x
+  const tipDist = Math.hypot(dy + 0.12, dz);
+  const tipMask = smoothstep(0.75, 1.08, dx) * Math.exp(-tipDist * tipDist * 9.0);
+  d -= 0.055 * tipMask;
+
+  // Suture crease along +z side running from stem to tip
+  const sutureAngle = Math.atan2(dz, -dy); // 0 at bottom, +pi/2 at +z edge
+  const sutureSide = smoothstep(0.15, 0.95, dz / rz);
+  const sutureBand = Math.exp(-Math.pow((dz - 0.86 * rz * Math.sqrt(Math.max(0, 1 - (dx / rx) ** 2))) / 0.18, 2));
+  const sutureCrease = sutureSide * Math.exp(-Math.pow((dy + 0.15) / 0.55, 2)) * 0.042 * (0.5 + 0.5 * sutureBand);
+  d += sutureCrease;
+
+  // Slightly flattened belly resting on the floor (y = 0)
+  d = smax(d, -y, 0.10);
+  return d;
+}
+
+function peachSDF(x, y, z) {
+  const dOuter = peachOuterSDF(x, y, z);
+  const dCut = y - CUT_Y;
+  const dHalf = smax(dOuter, dCut, 0.028); // crisp but gently rounded cut rim
+  const dCav = pitCavitySDF(x, y, z);
+  return smax(dHalf, -dCav, 0.025);
+}
+
+function sdfGrad(fn, x, y, z, eps = 0.004) {
+  const gx = fn(x + eps, y, z) - fn(x - eps, y, z);
+  const gy = fn(x, y + eps, z) - fn(x, y - eps, z);
+  const gz = fn(x, y, z + eps) - fn(x, y, z - eps);
+  const l = Math.hypot(gx, gy, gz) || 1;
+  return [gx / l, gy / l, gz / l];
+}
+
+// ============================================================================
+// 3. SIMULATION MESH: SNAPPED HEX GRID -> 5 TETRAHEDRA PER CELL (~700P / ~2500T)
+// ============================================================================
+function buildSimulationMesh() {
+  const xMin = -1.16, xMax = 1.16, nx = 14;
+  const yMin = 0.0,   yMax = CUT_Y, ny = 6;
+  const zMin = -1.04, zMax = 1.04, nz = 12;
+
+  const dx = (xMax - xMin) / nx;
+  const dy = (yMax - yMin) / ny;
+  const dz = (zMax - zMin) / nz;
+
+  const gridIdx = new Int32Array((nx + 1) * (ny + 1) * (nz + 1)).fill(-1);
+  const gId = (i, j, k) => (i * (ny + 1) + j) * (nz + 1) + k;
+
+  const activeCells = [];
+  for (let i = 0; i < nx; i++) {
+    for (let j = 0; j < ny; j++) {
+      for (let k = 0; k < nz; k++) {
+        const cx = xMin + (i + 0.5) * dx;
+        const cy = yMin + (j + 0.5) * dy;
+        const cz = zMin + (k + 0.5) * dz;
+        if (peachSDF(cx, cy, cz) < 0.032) {
+          activeCells.push([i, j, k]);
+        }
+      }
+    }
+  }
+
+  const restPos = [];
+  const isSkinNode = [];
+  const isCavityNode = [];
+  const isCutNode = [];
+  const isFloorNode = [];
+
+  function getOrCreateNode(i, j, k) {
+    const key = gId(i, j, k);
+    if (gridIdx[key] !== -1) return gridIdx[key];
+    let x = xMin + i * dx;
+    let y = yMin + j * dy;
+    let z = zMin + k * dz;
+
+    const onFloor = (j === 0);
+    const onCut = (j === ny);
+
+    // Project exterior nodes smoothly onto peach boundary
+    for (let it = 0; it < 6; it++) {
+      const d = peachSDF(x, y, z);
+      if (d > 0) {
+        const g = sdfGrad(peachSDF, x, y, z);
+        x -= g[0] * d * 0.85;
+        if (!onFloor && !onCut) y -= g[1] * d * 0.85;
+        z -= g[2] * d * 0.85;
+      }
+      // Force nodes strictly outside the pit cavity
+      const dc = pitCavitySDF(x, y, z);
+      if (dc < 0.015) {
+        const gc = sdfGrad(pitCavitySDF, x, y, z);
+        const push = 0.015 - dc;
+        x += gc[0] * push;
+        if (!onFloor && !onCut) y += gc[1] * push;
+        z += gc[2] * push;
+      }
+    }
+    if (onFloor) y = 0.0;
+    if (onCut) y = CUT_Y;
+
+    const idx = restPos.length / 3;
+    gridIdx[key] = idx;
+    restPos.push(x, y, z);
+
+    const dOuter = Math.abs(peachOuterSDF(x, y, z));
+    const dCav = pitCavitySDF(x, y, z);
+    isSkinNode.push(dOuter < 0.11 && y < CUT_Y - 0.05 ? 1 : 0);
+    isCavityNode.push(dCav < 0.11 && y > 0.35 ? 1 : 0);
+    isCutNode.push(onCut ? 1 : 0);
+    isFloorNode.push(onFloor ? 1 : 0);
+    return idx;
+  }
+
+  // 5-tetrahedra subdivision with alternating parity so faces match cleanly
+  const tets = [];
+  for (const [i, j, k] of activeCells) {
+    const v000 = getOrCreateNode(i,     j,     k);
+    const v100 = getOrCreateNode(i + 1, j,     k);
+    const v010 = getOrCreateNode(i,     j + 1, k);
+    const v110 = getOrCreateNode(i + 1, j + 1, k);
+    const v001 = getOrCreateNode(i,     j,     k + 1);
+    const v101 = getOrCreateNode(i + 1, j,     k + 1);
+    const v011 = getOrCreateNode(i,     j + 1, k + 1);
+    const v111 = getOrCreateNode(i + 1, j + 1, k + 1);
+
+    let cellTets;
+    if (((i + j + k) & 1) === 0) {
+      cellTets = [
+        [v000, v100, v110, v101],
+        [v000, v110, v010, v011],
+        [v000, v001, v101, v011],
+        [v111, v110, v101, v011],
+        [v000, v110, v101, v011],
+      ];
+    } else {
+      cellTets = [
+        [v100, v110, v010, v111],
+        [v000, v100, v010, v001],
+        [v100, v101, v001, v111],
+        [v010, v001, v011, v111],
+        [v100, v010, v001, v111],
+      ];
+    }
+
+    for (const t of cellTets) {
+      const [a, b, c, d] = t;
+      const ax = restPos[a * 3], ay = restPos[a * 3 + 1], az = restPos[a * 3 + 2];
+      const bx = restPos[b * 3] - ax, by = restPos[b * 3 + 1] - ay, bz = restPos[b * 3 + 2] - az;
+      const cx = restPos[c * 3] - ax, cy = restPos[c * 3 + 1] - ay, cz = restPos[c * 3 + 2] - az;
+      const ex = restPos[d * 3] - ax, ey = restPos[d * 3 + 1] - ay, ez = restPos[d * 3 + 2] - az;
+      const vol = ((by * cz - bz * cy) * ex + (bz * cx - bx * cz) * ey + (bx * cy - by * cx) * ez) / 6.0;
+      if (Math.abs(vol) < 1e-6) continue;
+      if (vol < 0) tets.push(a, c, b, d);
+      else tets.push(a, b, c, d);
+    }
+  }
+
+  return {
+    numParticles: restPos.length / 3,
+    numTets: tets.length / 4,
+    restPos: new Float32Array(restPos),
+    tets: new Int32Array(tets),
+    isSkinNode: new Uint8Array(isSkinNode),
+    isCavityNode: new Uint8Array(isCavityNode),
+    isCutNode: new Uint8Array(isCutNode),
+    isFloorNode: new Uint8Array(isFloorNode),
+  };
+}
+
+// ============================================================================
+// 4. HIGH-RES PEACH RENDER MESH (MARCHING TETRAHEDRA + BARYCENTRIC EMBEDDING)
+// ============================================================================
+function buildPeachRenderMesh(simMesh) {
+  const xMin = -1.20, xMax = 1.20, nx = 44;
+  const yMin = -0.06, yMax = CUT_Y + 0.06, ny = 22;
+  const zMin = -1.08, zMax = 1.08, nz = 40;
+  const dx = (xMax - xMin) / nx;
+  const dy = (yMax - yMin) / ny;
+  const dz = (zMax - zMin) / nz;
+
+  const strideY = nz + 1;
+  const strideX = (ny + 1) * strideY;
+  const vals = new Float32Array((nx + 1) * strideX);
+  for (let i = 0; i <= nx; i++) {
+    const x = xMin + i * dx;
+    for (let j = 0; j <= ny; j++) {
+      const y = yMin + j * dy;
+      for (let k = 0; k <= nz; k++) {
+        const z = zMin + k * dz;
+        vals[i * strideX + j * strideY + k] = peachSDF(x, y, z);
+      }
+    }
+  }
+
+  const edgeMap = new Map();
+  const verts = [];
+  const indices = [];
+
+  function getEdgeVert(i0, j0, k0, i1, j1, k1) {
+    let a = i0 * strideX + j0 * strideY + k0;
+    let b = i1 * strideX + j1 * strideY + k1;
+    if (a > b) { const tmp = a; a = b; b = tmp; }
+    const key = a * 1000003 + b;
+    let idx = edgeMap.get(key);
+    if (idx !== undefined) return idx;
+
+    const va = vals[a], vb = vals[b];
+    const t = clamp(va / (va - vb + 1e-12), 0.001, 0.999);
+    const ai = Math.floor(a / strideX), aj = Math.floor((a % strideX) / strideY), ak = a % strideY;
+    const bi = Math.floor(b / strideX), bj = Math.floor((b % strideX) / strideY), bk = b % strideY;
+    const x = xMin + mix(ai, bi, t) * dx;
+    const y = yMin + mix(aj, bj, t) * dy;
+    const z = zMin + mix(ak, bk, t) * dz;
+
+    idx = verts.length / 3;
+    edgeMap.set(key, idx);
+    verts.push(x, y, z);
+    return idx;
+  }
+
+  const tetCorners = [
+    [0, 5, 1, 6],
+    [0, 1, 2, 6],
+    [0, 2, 3, 6],
+    [0, 3, 7, 6],
+    [0, 7, 4, 6],
+    [0, 4, 5, 6],
+  ];
+  const cubeOff = [
+    [0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0],
+    [0, 0, 1], [1, 0, 1], [1, 1, 1], [0, 1, 1],
+  ];
+
+  function addOrientedTri(i0, i1, i2) {
+    const ax = verts[i0 * 3], ay = verts[i0 * 3 + 1], az = verts[i0 * 3 + 2];
+    const bx = verts[i1 * 3], by = verts[i1 * 3 + 1], bz = verts[i1 * 3 + 2];
+    const cx = verts[i2 * 3], cy = verts[i2 * 3 + 1], cz = verts[i2 * 3 + 2];
+    const ux = bx - ax, uy = by - ay, uz = bz - az;
+    const vx = cx - ax, vy = cy - ay, vz = cz - az;
+    const nx0 = uy * vz - uz * vy, ny0 = uz * vx - ux * vz, nz0 = ux * vy - uy * vx;
+    const mx = (ax + bx + cx) / 3, my = (ay + by + cy) / 3, mz = (az + bz + cz) / 3;
+    const g = sdfGrad(peachSDF, mx, my, mz);
+    if (nx0 * g[0] + ny0 * g[1] + nz0 * g[2] < 0) {
+      indices.push(i0, i2, i1);
+    } else {
+      indices.push(i0, i1, i2);
+    }
+  }
+
+  for (let i = 0; i < nx; i++) {
+    for (let j = 0; j < ny; j++) {
+      for (let k = 0; k < nz; k++) {
+        // Quick skip if all corners have same sign
+        let neg = 0;
+        const cPos = [];
+        const cVal = [];
+        for (let c = 0; c < 8; c++) {
+          const ci = i + cubeOff[c][0], cj = j + cubeOff[c][1], ck = k + cubeOff[c][2];
+          const v = vals[ci * strideX + cj * strideY + ck];
+          cPos.push([ci, cj, ck]);
+          cVal.push(v);
+          if (v < 0) neg++;
+        }
+        if (neg === 0 || neg === 8) continue;
+
+        for (let t = 0; t < 6; t++) {
+          const tc = tetCorners[t];
+          const inside = [], outside = [];
+          for (let m = 0; m < 4; m++) {
+            const idx = tc[m];
+            if (cVal[idx] < 0) inside.push(idx);
+            else outside.push(idx);
+          }
+          if (inside.length === 0 || inside.length === 4) continue;
+          if (inside.length === 1) {
+            const a = inside[0];
+            const v0 = getEdgeVert(...cPos[a], ...cPos[outside[0]]);
+            const v1 = getEdgeVert(...cPos[a], ...cPos[outside[1]]);
+            const v2 = getEdgeVert(...cPos[a], ...cPos[outside[2]]);
+            addOrientedTri(v0, v1, v2);
+          } else if (inside.length === 3) {
+            const a = outside[0];
+            const v0 = getEdgeVert(...cPos[a], ...cPos[inside[0]]);
+            const v1 = getEdgeVert(...cPos[a], ...cPos[inside[1]]);
+            const v2 = getEdgeVert(...cPos[a], ...cPos[inside[2]]);
+            addOrientedTri(v0, v1, v2);
+          } else {
+            const a0 = inside[0], a1 = inside[1], b0 = outside[0], b1 = outside[1];
+            const v0 = getEdgeVert(...cPos[a0], ...cPos[b0]);
+            const v1 = getEdgeVert(...cPos[a0], ...cPos[b1]);
+            const v2 = getEdgeVert(...cPos[a1], ...cPos[b1]);
+            const v3 = getEdgeVert(...cPos[a1], ...cPos[b0]);
+            addOrientedTri(v0, v1, v2);
+            addOrientedTri(v0, v2, v3);
+          }
+        }
+      }
+    }
+  }
+
+  const numVerts = verts.length / 3;
+  const restPos = new Float32Array(verts);
+
+  // Project vertices cleanly onto exact SDF zero-level + light tangential smoothing
+  const adj = Array.from({ length: numVerts }, () => []);
+  for (let i = 0; i < indices.length; i += 3) {
+    const a = indices[i], b = indices[i + 1], c = indices[i + 2];
+    adj[a].push(b, c);
+    adj[b].push(a, c);
+    adj[c].push(a, b);
+  }
+  // Deduplicate adjacency for fast per-frame normal smoothing
+  const adjOffsets = new Int32Array(numVerts + 1);
+  const adjListArr = [];
+  for (let i = 0; i < numVerts; i++) {
+    adjOffsets[i] = adjListArr.length;
+    const seen = new Set(adj[i]);
+    for (const n of seen) adjListArr.push(n);
+  }
+  adjOffsets[numVerts] = adjListArr.length;
+  const adjList = new Int32Array(adjListArr);
+
+  const tmpPos = new Float32Array(restPos.length);
+  for (let iter = 0; iter < 3; iter++) {
+    for (let i = 0; i < numVerts; i++) {
+      const start = adjOffsets[i], end = adjOffsets[i + 1];
+      let sx = 0, sy = 0, sz = 0;
+      const cnt = end - start;
+      for (let k = start; k < end; k++) {
+        const n = adjList[k];
+        sx += restPos[n * 3]; sy += restPos[n * 3 + 1]; sz += restPos[n * 3 + 2];
+      }
+      let x = mix(restPos[i * 3], sx / cnt, 0.35);
+      let y = mix(restPos[i * 3 + 1], sy / cnt, 0.35);
+      let z = mix(restPos[i * 3 + 2], sz / cnt, 0.35);
+      // Re-project to exact SDF surface
+      const d = peachSDF(x, y, z);
+      const g = sdfGrad(peachSDF, x, y, z);
+      x -= g[0] * d;
+      y -= g[1] * d;
+      z -= g[2] * d;
+      tmpPos[i * 3] = x; tmpPos[i * 3 + 1] = y; tmpPos[i * 3 + 2] = z;
+    }
+    restPos.set(tmpPos);
+  }
+
+  // Classify surface regions for WGSL shading: (skinWeight, cavityWeight, cutWeight)
+  const matWeights = new Float32Array(numVerts * 3);
+  for (let i = 0; i < numVerts; i++) {
+    const x = restPos[i * 3], y = restPos[i * 3 + 1], z = restPos[i * 3 + 2];
+    const dOuter = Math.abs(peachOuterSDF(x, y, z));
+    const dCav = Math.abs(pitCavitySDF(x, y, z));
+    const dCut = Math.abs(y - CUT_Y);
+    const cutW = smoothstep(0.055, 0.012, dCut) * smoothstep(0.01, 0.06, dCav);
+    const cavW = smoothstep(0.065, 0.015, dCav);
+    const skinW = smoothstep(0.055, 0.012, dOuter) * (1.0 - cutW) * (1.0 - cavW);
+    matWeights[i * 3] = skinW;
+    matWeights[i * 3 + 1] = cavW;
+    matWeights[i * 3 + 2] = cutW;
+  }
+
+  // Barycentric embedding into simulation tetrahedra
+  const embedTet = new Int32Array(numVerts);
+  const embedW = new Float32Array(numVerts * 4);
+  const sp = simMesh.restPos;
+  const st = simMesh.tets;
+  const nTets = simMesh.numTets;
+
+  // Precompute tet centers & inverse basis matrices
+  const tetCenters = new Float32Array(nTets * 3);
+  const tetInv = new Float32Array(nTets * 9);
+  for (let t = 0; t < nTets; t++) {
+    const i0 = st[t * 4], i1 = st[t * 4 + 1], i2 = st[t * 4 + 2], i3 = st[t * 4 + 3];
+    const x0 = sp[i0 * 3], y0 = sp[i0 * 3 + 1], z0 = sp[i0 * 3 + 2];
+    const x1 = sp[i1 * 3], y1 = sp[i1 * 3 + 1], z1 = sp[i1 * 3 + 2];
+    const x2 = sp[i2 * 3], y2 = sp[i2 * 3 + 1], z2 = sp[i2 * 3 + 2];
+    const x3 = sp[i3 * 3], y3 = sp[i3 * 3 + 1], z3 = sp[i3 * 3 + 2];
+    tetCenters[t * 3] = (x0 + x1 + x2 + x3) * 0.25;
+    tetCenters[t * 3 + 1] = (y0 + y1 + y2 + y3) * 0.25;
+    tetCenters[t * 3 + 2] = (z0 + z1 + z2 + z3) * 0.25;
+
+    const a00 = x1 - x0, a01 = x2 - x0, a02 = x3 - x0;
+    const a10 = y1 - y0, a11 = y2 - y0, a12 = y3 - y0;
+    const a20 = z1 - z0, a21 = z2 - z0, a22 = z3 - z0;
+    const det = a00 * (a11 * a22 - a12 * a21) - a01 * (a10 * a22 - a12 * a20) + a02 * (a10 * a21 - a11 * a20);
+    const invD = Math.abs(det) > 1e-10 ? 1.0 / det : 0.0;
+    const base = t * 9;
+    tetInv[base]     = (a11 * a22 - a12 * a21) * invD;
+    tetInv[base + 1] = (a02 * a21 - a01 * a22) * invD;
+    tetInv[base + 2] = (a01 * a12 - a02 * a11) * invD;
+    tetInv[base + 3] = (a12 * a20 - a10 * a22) * invD;
+    tetInv[base + 4] = (a00 * a22 - a02 * a20) * invD;
+    tetInv[base + 5] = (a02 * a10 - a00 * a12) * invD;
+    tetInv[base + 6] = (a10 * a21 - a11 * a20) * invD;
+    tetInv[base + 7] = (a01 * a20 - a00 * a21) * invD;
+    tetInv[base + 8] = (a00 * a11 - a01 * a10) * invD;
+  }
+
+  for (let i = 0; i < numVerts; i++) {
+    const px = restPos[i * 3], py = restPos[i * 3 + 1], pz = restPos[i * 3 + 2];
+    let bestT = 0, bestScore = 1e9;
+    let bw0 = 1, bw1 = 0, bw2 = 0, bw3 = 0;
+
+    for (let t = 0; t < nTets; t++) {
+      const dx0 = px - tetCenters[t * 3];
+      const dy0 = py - tetCenters[t * 3 + 1];
+      const dz0 = pz - tetCenters[t * 3 + 2];
+      if (dx0 * dx0 + dy0 * dy0 + dz0 * dz0 > 0.14) continue;
+
+      const i0 = st[t * 4];
+      const rx = px - sp[i0 * 3], ry = py - sp[i0 * 3 + 1], rz = pz - sp[i0 * 3 + 2];
+      const b = t * 9;
+      const w1 = tetInv[b]     * rx + tetInv[b + 1] * ry + tetInv[b + 2] * rz;
+      const w2 = tetInv[b + 3] * rx + tetInv[b + 4] * ry + tetInv[b + 5] * rz;
+      const w3 = tetInv[b + 6] * rx + tetInv[b + 7] * ry + tetInv[b + 8] * rz;
+      const w0 = 1.0 - w1 - w2 - w3;
+
+      const minW = Math.min(w0, w1, w2, w3);
+      const score = minW >= 0 ? -minW * 0.001 : -minW;
+      if (score < bestScore) {
+        bestScore = score;
+        bestT = t;
+        bw0 = w0; bw1 = w1; bw2 = w2; bw3 = w3;
+        if (minW >= 0) break;
+      }
+    }
+    // Strictly non-negative simplex weights prevent any extrapolation spike artifacts
+    bw0 = Math.max(0.0, bw0);
+    bw1 = Math.max(0.0, bw1);
+    bw2 = Math.max(0.0, bw2);
+    bw3 = Math.max(0.0, bw3);
+    const sum = bw0 + bw1 + bw2 + bw3;
+    if (sum > 1e-6) {
+      embedTet[i] = bestT;
+      embedW[i * 4] = bw0 / sum;
+      embedW[i * 4 + 1] = bw1 / sum;
+      embedW[i * 4 + 2] = bw2 / sum;
+      embedW[i * 4 + 3] = bw3 / sum;
+    } else {
+      embedTet[i] = bestT;
+      embedW[i * 4] = 0.25; embedW[i * 4 + 1] = 0.25; embedW[i * 4 + 2] = 0.25; embedW[i * 4 + 3] = 0.25;
+    }
+  }
+
+  return {
+    numVerts,
+    indices: new Uint32Array(indices),
+    restPos,
+    matWeights,
+    embedTet,
+    embedW,
+    adjOffsets,
+    adjList,
+    tetCenters,
+    tetInv,
+  };
+}
+
+// ============================================================================
+// 5. HIGH-RES SCULPTED PIT MESH (WORM GROOVES + PITS + KEEL + BLOSSOM POINT)
+// ============================================================================
+function hash3(x, y, z) {
+  let n = Math.sin(x * 127.1 + y * 311.7 + z * 74.7) * 43758.5453123;
+  return n - Math.floor(n);
+}
+function noise3(x, y, z) {
+  const ix = Math.floor(x), iy = Math.floor(y), iz = Math.floor(z);
+  const fx = x - ix, fy = y - iy, fz = z - iz;
+  const ux = fx * fx * (3 - 2 * fx), uy = fy * fy * (3 - 2 * fy), uz = fz * fz * (3 - 2 * fz);
+  const n000 = hash3(ix, iy, iz), n100 = hash3(ix + 1, iy, iz);
+  const n010 = hash3(ix, iy + 1, iz), n110 = hash3(ix + 1, iy + 1, iz);
+  const n001 = hash3(ix, iy, iz + 1), n101 = hash3(ix + 1, iy, iz + 1);
+  const n011 = hash3(ix, iy + 1, iz + 1), n111 = hash3(ix + 1, iy + 1, iz + 1);
+  return mix(
+    mix(mix(n000, n100, ux), mix(n010, n110, ux), uy),
+    mix(mix(n001, n101, ux), mix(n011, n111, ux), uy),
+    uz
+  );
+}
+function fbm3(x, y, z) {
+  let v = 0, a = 0.5;
+  for (let i = 0; i < 4; i++) {
+    v += a * noise3(x, y, z);
+    x *= 2.03; y *= 2.03; z *= 2.03;
+    a *= 0.5;
+  }
+  return v;
+}
+
+function buildPitMesh() {
+  // High-res subdivided UV-sphere (96 x 64) projected onto almond pit + crisp worm grooves
+  const segU = 96, segV = 64;
+  const numVerts = (segU + 1) * (segV + 1);
+  const pos = new Float32Array(numVerts * 3);
+  const grooveArr = new Float32Array(numVerts);
+  const fiberArr = new Float32Array(numVerts);
+
+  for (let v = 0; v <= segV; v++) {
+    const phi = (v / segV) * Math.PI;
+    const sp = Math.sin(phi), cp = Math.cos(phi);
+    for (let u = 0; u <= segU; u++) {
+      const theta = (u / segU) * Math.PI * 2;
+      // Direction on unit sphere, elongated along x
+      let dx = cp;
+      let dy = sp * Math.sin(theta);
+      let dz = sp * Math.cos(theta);
+
+      // Raymarch to exact pitBaseSDF = 0
+      let r = 0.30;
+      for (let it = 0; it < 12; it++) {
+        const d = pitBaseSDF(dx * r, dy * r, dz * r);
+        r -= d * 0.72;
+      }
+      let x = dx * r, y = dy * r, z = dz * r;
+
+      // Crisp longitudinal worm-like grooves (domain-warped ridged noise stretched along x)
+      const warpX = fbm3(x * 8.5 + 1.3, y * 8.5, z * 8.5) * 0.42;
+      const warpZ = fbm3(x * 6.5, y * 9.0 + 4.1, z * 9.0) * 0.42;
+      const g1 = Math.abs(fbm3(x * 4.4 + warpX, y * 16.5 + warpZ, z * 16.5 - warpX) * 2.0 - 1.0);
+      const worm = Math.pow(clamp(1.0 - g1 * 2.35, 0.0, 1.0), 1.45);
+
+      // Fine carved pits/dimples
+      const pNoise = noise3(x * 30.0 + 3.1, y * 30.0, z * 30.0 + 7.2);
+      const dimple = smoothstep(0.64, 0.88, pNoise);
+
+      // Suppress grooves right along the keel ridge so keel stands proud
+      const keelProtect = Math.exp(-Math.pow(y / 0.042, 2.0)) * smoothstep(0.18, 0.35, Math.hypot(x, z));
+      const grooveDepth = clamp((worm * 0.90 + dimple * 0.58) * (1.0 - 0.68 * keelProtect), 0.0, 1.0);
+
+      // Displace inward along normal
+      const g = sdfGrad(pitBaseSDF, x, y, z);
+      const disp = grooveDepth * 0.030;
+      x -= g[0] * disp;
+      y -= g[1] * disp;
+      z -= g[2] * disp;
+
+      const idx = v * (segU + 1) + u;
+      pos[idx * 3] = x; pos[idx * 3 + 1] = y; pos[idx * 3 + 2] = z;
+      grooveArr[idx] = grooveDepth;
+      fiberArr[idx] = smoothstep(0.46, 0.80, fbm3(x * 18.0 + 9.2, y * 18.0, z * 18.0)) * (0.30 + 0.70 * grooveDepth);
+    }
+  }
+
+  const indices = [];
+  for (let v = 0; v < segV; v++) {
+    for (let u = 0; u < segU; u++) {
+      const a = v * (segU + 1) + u;
+      const b = a + 1;
+      const c = a + (segU + 1);
+      const d = c + 1;
+      indices.push(a, c, b);
+      indices.push(b, c, d);
+    }
+  }
+
+  // Compute smooth normals from displaced triangles
+  const norm = new Float32Array(numVerts * 3);
+  for (let i = 0; i < indices.length; i += 3) {
+    const i0 = indices[i], i1 = indices[i + 1], i2 = indices[i + 2];
+    const ax = pos[i0 * 3], ay = pos[i0 * 3 + 1], az = pos[i0 * 3 + 2];
+    const ux = pos[i1 * 3] - ax, uy = pos[i1 * 3 + 1] - ay, uz = pos[i1 * 3 + 2] - az;
+    const vx = pos[i2 * 3] - ax, vy = pos[i2 * 3 + 1] - ay, vz = pos[i2 * 3 + 2] - az;
+    const nx0 = uy * vz - uz * vy, ny0 = uz * vx - ux * vz, nz0 = ux * vy - uy * vx;
+    norm[i0 * 3] += nx0; norm[i0 * 3 + 1] += ny0; norm[i0 * 3 + 2] += nz0;
+    norm[i1 * 3] += nx0; norm[i1 * 3 + 1] += ny0; norm[i1 * 3 + 2] += nz0;
+    norm[i2 * 3] += nx0; norm[i2 * 3 + 1] += ny0; norm[i2 * 3 + 2] += nz0;
+  }
+  // Stitch seam normals (u=0 and u=segU)
+  for (let v = 0; v <= segV; v++) {
+    const a = v * (segU + 1);
+    const b = a + segU;
+    const sx = norm[a * 3] + norm[b * 3];
+    const sy = norm[a * 3 + 1] + norm[b * 3 + 1];
+    const sz = norm[a * 3 + 2] + norm[b * 3 + 2];
+    norm[a * 3] = norm[b * 3] = sx;
+    norm[a * 3 + 1] = norm[b * 3 + 1] = sy;
+    norm[a * 3 + 2] = norm[b * 3 + 2] = sz;
+  }
+  const vertexData = new Float32Array(numVerts * 8);
+  for (let i = 0; i < numVerts; i++) {
+    const l = Math.hypot(norm[i * 3], norm[i * 3 + 1], norm[i * 3 + 2]) || 1;
+    vertexData[i * 8]     = pos[i * 3];
+    vertexData[i * 8 + 1] = pos[i * 3 + 1];
+    vertexData[i * 8 + 2] = pos[i * 3 + 2];
+    vertexData[i * 8 + 3] = norm[i * 3] / l;
+    vertexData[i * 8 + 4] = norm[i * 3 + 1] / l;
+    vertexData[i * 8 + 5] = norm[i * 3 + 2] / l;
+    vertexData[i * 8 + 6] = grooveArr[i];
+    vertexData[i * 8 + 7] = fiberArr[i];
+  }
+
+  // Sample 32 collision points on pit hull for floor contact
+  const samplePts = [];
+  for (let k = 0; k < 32; k++) {
+    const y = 1 - (k / 31) * 2;
+    const r0 = Math.sqrt(Math.max(0, 1 - y * y));
+    const th = k * 2.399963229728653;
+    const dx = Math.cos(th) * r0, dy = y, dz = Math.sin(th) * r0;
+    let r = 0.30;
+    for (let it = 0; it < 8; it++) r -= pitBaseSDF(dx * r, dy * r, dz * r) * 0.72;
+    samplePts.push(dx * r, dy * r, dz * r);
+  }
+
+  return {
+    vertexData,
+    indices: new Uint32Array(indices),
+    samplePts: new Float32Array(samplePts),
+  };
+}
+
+// ============================================================================
+// 6. INTERNAL MICRO-BUBBLES (EMBEDDED IN SIM TETS)
+// ============================================================================
+function buildBubbles(simMesh, renderMesh, count = 48) {
+  const bubbles = [];
+  let seed = 1337;
+  const rand = () => {
+    seed = (seed * 16807) % 2147483647;
+    return (seed - 1) / 2147483646;
+  };
+  const sp = simMesh.restPos, st = simMesh.tets;
+  let attempts = 0;
+  while (bubbles.length < count && attempts < 3000) {
+    attempts++;
+    const x = (rand() * 2 - 1) * 0.95;
+    const y = 0.14 + rand() * (CUT_Y - 0.24);
+    const z = (rand() * 2 - 1) * 0.85;
+    const d = peachSDF(x, y, z);
+    if (d < -0.09 && pitCavitySDF(x, y, z) > 0.08) {
+      // Find enclosing tet
+      for (let t = 0; t < simMesh.numTets; t++) {
+        const dx0 = x - renderMesh.tetCenters[t * 3];
+        const dy0 = y - renderMesh.tetCenters[t * 3 + 1];
+        const dz0 = z - renderMesh.tetCenters[t * 3 + 2];
+        if (dx0 * dx0 + dy0 * dy0 + dz0 * dz0 > 0.08) continue;
+        const i0 = st[t * 4];
+        const rx = x - sp[i0 * 3], ry = y - sp[i0 * 3 + 1], rz = z - sp[i0 * 3 + 2];
+        const b = t * 9;
+        const w1 = renderMesh.tetInv[b]     * rx + renderMesh.tetInv[b + 1] * ry + renderMesh.tetInv[b + 2] * rz;
+        const w2 = renderMesh.tetInv[b + 3] * rx + renderMesh.tetInv[b + 4] * ry + renderMesh.tetInv[b + 5] * rz;
+        const w3 = renderMesh.tetInv[b + 6] * rx + renderMesh.tetInv[b + 7] * ry + renderMesh.tetInv[b + 8] * rz;
+        const w0 = 1 - w1 - w2 - w3;
+        if (w0 >= -0.05 && w1 >= -0.05 && w2 >= -0.05 && w3 >= -0.05) {
+          bubbles.push({
+            tet: t,
+            w: [w0, w1, w2, w3],
+            radius: 0.011 + Math.pow(rand(), 2.2) * 0.022,
+          });
+          break;
+        }
+      }
+    }
+  }
+
+  // Unit icosphere template (subdivision 1 -> 12 verts, 20 tris)
+  const t = (1 + Math.sqrt(5)) / 2;
+  const rawV = [
+    [-1, t, 0], [1, t, 0], [-1, -t, 0], [1, -t, 0],
+    [0, -1, t], [0, 1, t], [0, -1, -t], [0, 1, -t],
+    [t, 0, -1], [t, 0, 1], [-t, 0, -1], [-t, 0, 1],
+  ].map(v => {
+    const l = Math.hypot(v[0], v[1], v[2]);
+    return [v[0] / l, v[1] / l, v[2] / l];
+  });
+  const rawI = [
+    0,11,5, 0,5,1, 0,1,7, 0,7,10, 0,10,11,
+    1,5,9, 5,11,4, 11,10,2, 10,7,6, 7,1,8,
+    3,9,4, 3,4,2, 3,2,6, 3,6,8, 3,8,9,
+    4,9,5, 2,4,11, 6,2,10, 8,6,7, 9,8,1,
+  ];
+  const indices = new Uint32Array(bubbles.length * rawI.length);
+  for (let b = 0; b < bubbles.length; b++) {
+    const vOff = b * rawV.length;
+    for (let k = 0; k < rawI.length; k++) indices[b * rawI.length + k] = rawI[k] + vOff;
+  }
+  return {
+    bubbles,
+    rawV,
+    vertexData: new Float32Array(bubbles.length * rawV.length * 6),
+    indices,
+  };
+}
+
+// ============================================================================
+// 7. CPU XPBD SOFT-BODY + RIGID PIT + ADHESIVE PEELING PHYSICS ENGINE
+// ============================================================================
+class PeachPhysics {
+  constructor(simMesh, pitMesh) {
+    this.sim = simMesh;
+    this.pitMesh = pitMesh;
+    this.N = simMesh.numParticles;
+    this.T = simMesh.numTets;
+
+    this.pos = new Float32Array(simMesh.restPos);
+    this.prevPos = new Float32Array(simMesh.restPos);
+    this.vel = new Float32Array(this.N * 3);
+    this.invMass = new Float32Array(this.N);
+
+    // Precompute rest tet properties
+    this.tetRestVol = new Float32Array(this.T);
+    this.tetRestCenter = new Float32Array(this.T * 3);
+    this.tetRestOffsets = new Float32Array(this.T * 12);
+    this.tetQuat = new Float32Array(this.T * 4);
+    this.tetSkinFactor = new Float32Array(this.T);
+    this.totalRestVol = 0;
+
+    const massArr = new Float32Array(this.N);
+    const sp = simMesh.restPos, st = simMesh.tets;
+    for (let t = 0; t < this.T; t++) {
+      const i0 = st[t * 4], i1 = st[t * 4 + 1], i2 = st[t * 4 + 2], i3 = st[t * 4 + 3];
+      const x0 = sp[i0 * 3], y0 = sp[i0 * 3 + 1], z0 = sp[i0 * 3 + 2];
+      const x1 = sp[i1 * 3], y1 = sp[i1 * 3 + 1], z1 = sp[i1 * 3 + 2];
+      const x2 = sp[i2 * 3], y2 = sp[i2 * 3 + 1], z2 = sp[i2 * 3 + 2];
+      const x3 = sp[i3 * 3], y3 = sp[i3 * 3 + 1], z3 = sp[i3 * 3 + 2];
+
+      const bx = x1 - x0, by = y1 - y0, bz = z1 - z0;
+      const cx = x2 - x0, cy = y2 - y0, cz = z2 - z0;
+      const ex = x3 - x0, ey = y3 - y0, ez = z3 - z0;
+      const vol = ((by * cz - bz * cy) * ex + (bz * cx - bx * cz) * ey + (bx * cy - by * cx) * ez) / 6.0;
+      this.tetRestVol[t] = Math.max(vol, 1e-6);
+      this.totalRestVol += this.tetRestVol[t];
+
+      const m4 = this.tetRestVol[t] * 0.25;
+      massArr[i0] += m4; massArr[i1] += m4; massArr[i2] += m4; massArr[i3] += m4;
+
+      const mx = (x0 + x1 + x2 + x3) * 0.25;
+      const my = (y0 + y1 + y2 + y3) * 0.25;
+      const mz = (z0 + z1 + z2 + z3) * 0.25;
+      this.tetRestCenter[t * 3] = mx;
+      this.tetRestCenter[t * 3 + 1] = my;
+      this.tetRestCenter[t * 3 + 2] = mz;
+
+      const off = t * 12;
+      this.tetRestOffsets[off]      = x0 - mx; this.tetRestOffsets[off + 1]  = y0 - my; this.tetRestOffsets[off + 2]  = z0 - mz;
+      this.tetRestOffsets[off + 3]  = x1 - mx; this.tetRestOffsets[off + 4]  = y1 - my; this.tetRestOffsets[off + 5]  = z1 - mz;
+      this.tetRestOffsets[off + 6]  = x2 - mx; this.tetRestOffsets[off + 7]  = y2 - my; this.tetRestOffsets[off + 8]  = z2 - mz;
+      this.tetRestOffsets[off + 9]  = x3 - mx; this.tetRestOffsets[off + 10] = y3 - my; this.tetRestOffsets[off + 11] = z3 - mz;
+
+      this.tetQuat[t * 4 + 3] = 1.0;
+
+      const skinCount = simMesh.isSkinNode[i0] + simMesh.isSkinNode[i1] + simMesh.isSkinNode[i2] + simMesh.isSkinNode[i3];
+      this.tetSkinFactor[t] = 1.0 + 1.35 * (skinCount / 4.0); // stiffer outer skin
+    }
+
+    for (let i = 0; i < this.N; i++) {
+      this.invMass[i] = massArr[i] > 1e-6 ? 1.0 / massArr[i] : 0.0;
+    }
+
+    // Unique edges for edge-relative damping & wireframe overlay
+    const edgeSet = new Set();
+    const edges = [];
+    for (let t = 0; t < this.T; t++) {
+      const vs = [st[t * 4], st[t * 4 + 1], st[t * 4 + 2], st[t * 4 + 3]];
+      for (let a = 0; a < 4; a++) {
+        for (let b = a + 1; b < 4; b++) {
+          const u = Math.min(vs[a], vs[b]), v = Math.max(vs[a], vs[b]);
+          const key = u * this.N + v;
+          if (!edgeSet.has(key)) {
+            edgeSet.add(key);
+            edges.push(u, v);
+          }
+        }
+      }
+    }
+    this.edges = new Int32Array(edges);
+
+    // Peach hemisphere rest center of mass (for best-fit rigid frame)
+    let cmx = 0, cmy = 0, cmz = 0, mSum = 0;
+    for (let i = 0; i < this.N; i++) {
+      const m = massArr[i];
+      cmx += sp[i * 3] * m; cmy += sp[i * 3 + 1] * m; cmz += sp[i * 3 + 2] * m;
+      mSum += m;
+    }
+    this.peachRestCM = [cmx / mSum, cmy / mSum, cmz / mSum];
+    this.peachFrameQuat = new Float32Array([0, 0, 0, 1]);
+    this.peachFramePos = new Float32Array(this.peachRestCM);
+
+    // Cavity wall adhesive bonds
+    this.bonds = [];
+    for (let i = 0; i < this.N; i++) {
+      if (!simMesh.isCavityNode[i]) continue;
+      const lx = sp[i * 3] - PIT_REST_CENTER[0];
+      const ly = sp[i * 3 + 1] - PIT_REST_CENTER[1];
+      const lz = sp[i * 3 + 2] - PIT_REST_CENTER[2];
+      // Depth order: bottom of cavity (ly lowest) peels first, rim (ly highest) peels last
+      const rimFactor = clamp((ly + 0.25) / 0.28, 0.0, 1.0);
+      this.bonds.push({
+        node: i,
+        localAnchor: [lx, ly, lz],
+        rimFactor,
+        strength: 1.0,       // 1 = bonded, 0 = peeled
+        peelAccum: 0.0,      // sustained pull accumulator
+        rebindTimer: 0.0,
+      });
+    }
+
+    // Pit Rigid Body (ellipsoidal inertia)
+    this.pitMass = 0.28;
+    this.pitInvMass = 1.0 / this.pitMass;
+    const [ax, ay, az] = PIT_AXES;
+    this.pitInvInertiaLocal = [
+      5.0 / (this.pitMass * (ay * ay + az * az)),
+      5.0 / (this.pitMass * (ax * ax + az * az)),
+      5.0 / (this.pitMass * (ax * ax + ay * ay)),
+    ];
+    this.pitPos = new Float32Array(PIT_REST_CENTER);
+    this.pitQuat = new Float32Array([0, 0, 0, 1]);
+    this.pitVel = new Float32Array(3);
+    this.pitAngVel = new Float32Array(3);
+
+    // Parameters
+    this.stiffness = 0.55;
+    this.damping = 0.22;
+    this.gravity = -9.8;
+
+    // Pointer grab state
+    this.grab = {
+      active: false,
+      type: null, // 'jelly' | 'pit'
+      target: [0, 0, 0],
+      prevTarget: [0, 0, 0],
+      twistAngle: 0,
+      nodes: [], // { idx, weight, restOffset }
+      pitLocalGrab: [0, 0, 0],
+      throwVel: [0, 0, 0],
+    };
+
+    // Telemetry
+    this.volumeRatio = 1.0;
+    this.bondRatio = 1.0;
+    this.pitDetached = false;
+  }
+
+  reset() {
+    this.pos.set(this.sim.restPos);
+    this.prevPos.set(this.sim.restPos);
+    this.vel.fill(0);
+    for (let t = 0; t < this.T; t++) {
+      this.tetQuat[t * 4] = 0; this.tetQuat[t * 4 + 1] = 0;
+      this.tetQuat[t * 4 + 2] = 0; this.tetQuat[t * 4 + 3] = 1;
+    }
+    this.pitPos.set(PIT_REST_CENTER);
+    this.pitQuat.set([0, 0, 0, 1]);
+    this.pitVel.fill(0);
+    this.pitAngVel.fill(0);
+    this.peachFrameQuat.set([0, 0, 0, 1]);
+    this.peachFramePos.set(this.peachRestCM);
+    for (const b of this.bonds) {
+      b.strength = 1.0; b.peelAccum = 0.0; b.rebindTimer = 0.0;
+    }
+    this.pitDetached = false;
+    this.volumeRatio = 1.0;
+    this.bondRatio = 1.0;
+  }
+
+  nudge() {
+    // Gentle poke + rotational wobble on the peach
+    const angle = Math.random() * Math.PI * 2;
+    const fx = Math.cos(angle) * 1.4;
+    const fz = Math.sin(angle) * 1.4;
+    for (let i = 0; i < this.N; i++) {
+      const h = clamp(this.pos[i * 3 + 1] / CUT_Y, 0, 1);
+      this.vel[i * 3]     += fx * h * h;
+      this.vel[i * 3 + 1] += (0.55 - 0.9 * (this.pos[i * 3] * Math.cos(angle))) * h;
+      this.vel[i * 3 + 2] += fz * h * h;
+    }
+    if (!this.pitDetached) {
+      this.pitVel[0] += fx * 0.4;
+      this.pitVel[2] += fz * 0.4;
+    }
+  }
+
+  popOrSeatPit() {
+    if (!this.pitDetached) {
+      // Pop pit upward & slightly to the side
+      for (const b of this.bonds) { b.strength = 0; b.peelAccum = 1; b.rebindTimer = -1.2; }
+      this.pitDetached = true;
+      this.pitVel[0] = 0.55;
+      this.pitVel[1] = 3.1;
+      this.pitVel[2] = 0.85;
+      this.pitAngVel[0] = 4.2;
+      this.pitAngVel[1] = 1.8;
+      this.pitAngVel[2] = -3.1;
+    } else {
+      // Seat pit smoothly back into peach's current cavity frame
+      const seatWorld = new Float32Array(3);
+      const rel = [
+        PIT_REST_CENTER[0] - this.peachRestCM[0],
+        PIT_REST_CENTER[1] - this.peachRestCM[1],
+        PIT_REST_CENTER[2] - this.peachRestCM[2],
+      ];
+      quatRotateVec(this.peachFrameQuat, rel[0], rel[1], rel[2], seatWorld);
+      this.pitPos[0] = this.peachFramePos[0] + seatWorld[0];
+      this.pitPos[1] = this.peachFramePos[1] + seatWorld[1] + 0.06;
+      this.pitPos[2] = this.peachFramePos[2] + seatWorld[2];
+      this.pitQuat.set(this.peachFrameQuat);
+      this.pitVel.set([0, -0.35, 0]);
+      this.pitAngVel.fill(0);
+      for (const b of this.bonds) { b.strength = 0.25; b.peelAccum = 0; b.rebindTimer = 0.25; }
+      this.pitDetached = false;
+    }
+  }
+
+  updatePeachBestFitFrame() {
+    let cx = 0, cy = 0, cz = 0, mSum = 0;
+    for (let i = 0; i < this.N; i++) {
+      const m = this.invMass[i] > 0 ? 1.0 / this.invMass[i] : 0;
+      cx += this.pos[i * 3] * m;
+      cy += this.pos[i * 3 + 1] * m;
+      cz += this.pos[i * 3 + 2] * m;
+      mSum += m;
+    }
+    cx /= mSum; cy /= mSum; cz /= mSum;
+    this.peachFramePos[0] = cx; this.peachFramePos[1] = cy; this.peachFramePos[2] = cz;
+
+    const A = new Float32Array(9);
+    const sp = this.sim.restPos;
+    const rcm = this.peachRestCM;
+    for (let i = 0; i < this.N; i += 2) {
+      const m = this.invMass[i] > 0 ? 1.0 / this.invMass[i] : 0;
+      const px = this.pos[i * 3] - cx, py = this.pos[i * 3 + 1] - cy, pz = this.pos[i * 3 + 2] - cz;
+      const qx = sp[i * 3] - rcm[0], qy = sp[i * 3 + 1] - rcm[1], qz = sp[i * 3 + 2] - rcm[2];
+      A[0] += m * px * qx; A[1] += m * px * qy; A[2] += m * px * qz;
+      A[3] += m * py * qx; A[4] += m * py * qy; A[5] += m * py * qz;
+      A[6] += m * pz * qx; A[7] += m * pz * qy; A[8] += m * pz * qz;
+    }
+    extractRotation(A, this.peachFrameQuat, 4);
+  }
+
+  step(dtFrame, substeps = 10) {
+    const dt = dtFrame / substeps;
+    const st = this.sim.tets;
+    const A = new Float32Array(9);
+    const R = new Float32Array(9);
+    const qTmp = new Float32Array(4);
+    const vTmp = new Float32Array(3);
+    const vTmp2 = new Float32Array(3);
+
+    // XPBD compliance parameters derived from sliders
+    const shapeStiff = 0.08 + this.stiffness * 0.42;
+    const volAlpha = 0.000007 / (dt * dt);
+
+    for (let s = 0; s < substeps; s++) {
+      // 1. Predict particle positions
+      for (let i = 0; i < this.N; i++) {
+        const i3 = i * 3;
+        this.prevPos[i3]     = this.pos[i3];
+        this.prevPos[i3 + 1] = this.pos[i3 + 1];
+        this.prevPos[i3 + 2] = this.pos[i3 + 2];
+        this.vel[i3 + 1] += this.gravity * dt;
+        this.pos[i3]     += this.vel[i3] * dt;
+        this.pos[i3 + 1] += this.vel[i3 + 1] * dt;
+        this.pos[i3 + 2] += this.vel[i3 + 2] * dt;
+      }
+
+      // 2. Predict Pit rigid body
+      this.pitVel[1] += this.gravity * dt;
+      if (this.grab.active && this.grab.type === 'pit') {
+        // Spring pull pit toward pointer target
+        quatRotateVec(this.pitQuat, this.grab.pitLocalGrab[0], this.grab.pitLocalGrab[1], this.grab.pitLocalGrab[2], vTmp);
+        const gx = this.pitPos[0] + vTmp[0], gy = this.pitPos[1] + vTmp[1], gz = this.pitPos[2] + vTmp[2];
+        const ex = this.grab.target[0] - gx, ey = this.grab.target[1] - gy, ez = this.grab.target[2] - gz;
+        const kp = 95.0, kd = 14.0;
+        this.pitVel[0] += (ex * kp - this.pitVel[0] * kd) * dt;
+        this.pitVel[1] += (ey * kp - this.pitVel[1] * kd) * dt;
+        this.pitVel[2] += (ez * kp - this.pitVel[2] * kd) * dt;
+        // Torque from off-center grab
+        const tx = vTmp[1] * ez - vTmp[2] * ey;
+        const ty = vTmp[2] * ex - vTmp[0] * ez;
+        const tz = vTmp[0] * ey - vTmp[1] * ex;
+        this.pitAngVel[0] += (tx * 220.0 - this.pitAngVel[0] * 10.0) * dt;
+        this.pitAngVel[1] += (ty * 220.0 - this.pitAngVel[1] * 10.0) * dt;
+        this.pitAngVel[2] += (tz * 220.0 - this.pitAngVel[2] * 10.0) * dt;
+      }
+      this.pitPos[0] += this.pitVel[0] * dt;
+      this.pitPos[1] += this.pitVel[1] * dt;
+      this.pitPos[2] += this.pitVel[2] * dt;
+
+      // Integrate pit quaternion
+      const wx = this.pitAngVel[0], wy = this.pitAngVel[1], wz = this.pitAngVel[2];
+      const qx = this.pitQuat[0], qy = this.pitQuat[1], qz = this.pitQuat[2], qw = this.pitQuat[3];
+      this.pitQuat[0] += 0.5 * dt * ( wx * qw + wy * qz - wz * qy);
+      this.pitQuat[1] += 0.5 * dt * ( wy * qw + wz * qx - wx * qz);
+      this.pitQuat[2] += 0.5 * dt * ( wz * qw + wx * qy - wy * qx);
+      this.pitQuat[3] += 0.5 * dt * (-wx * qx - wy * qy - wz * qz);
+      quatNormalize(this.pitQuat);
+
+      // 3. Tetrahedral Corotational Shape Matching + XPBD Volume Constraint
+      for (let t = 0; t < this.T; t++) {
+        const i0 = st[t * 4], i1 = st[t * 4 + 1], i2 = st[t * 4 + 2], i3 = st[t * 4 + 3];
+        const a0 = i0 * 3, a1 = i1 * 3, a2 = i2 * 3, a3 = i3 * 3;
+        const x0 = this.pos[a0], y0 = this.pos[a0 + 1], z0 = this.pos[a0 + 2];
+        const x1 = this.pos[a1], y1 = this.pos[a1 + 1], z1 = this.pos[a1 + 2];
+        const x2 = this.pos[a2], y2 = this.pos[a2 + 1], z2 = this.pos[a2 + 2];
+        const x3 = this.pos[a3], y3 = this.pos[a3 + 1], z3 = this.pos[a3 + 2];
+
+        const cx = (x0 + x1 + x2 + x3) * 0.25;
+        const cy = (y0 + y1 + y2 + y3) * 0.25;
+        const cz = (z0 + z1 + z2 + z3) * 0.25;
+
+        const off = t * 12;
+        const ro = this.tetRestOffsets;
+        const p0x = x0 - cx, p0y = y0 - cy, p0z = z0 - cz;
+        const p1x = x1 - cx, p1y = y1 - cy, p1z = z1 - cz;
+        const p2x = x2 - cx, p2y = y2 - cy, p2z = z2 - cz;
+        const p3x = x3 - cx, p3y = y3 - cy, p3z = z3 - cz;
+
+        A[0] = p0x * ro[off]     + p1x * ro[off + 3] + p2x * ro[off + 6] + p3x * ro[off + 9];
+        A[1] = p0x * ro[off + 1] + p1x * ro[off + 4] + p2x * ro[off + 7] + p3x * ro[off + 10];
+        A[2] = p0x * ro[off + 2] + p1x * ro[off + 5] + p2x * ro[off + 8] + p3x * ro[off + 11];
+        A[3] = p0y * ro[off]     + p1y * ro[off + 3] + p2y * ro[off + 6] + p3y * ro[off + 9];
+        A[4] = p0y * ro[off + 1] + p1y * ro[off + 4] + p2y * ro[off + 7] + p3y * ro[off + 10];
+        A[5] = p0y * ro[off + 2] + p1y * ro[off + 5] + p2y * ro[off + 8] + p3y * ro[off + 11];
+        A[6] = p0z * ro[off]     + p1z * ro[off + 3] + p2z * ro[off + 6] + p3z * ro[off + 9];
+        A[7] = p0z * ro[off + 1] + p1z * ro[off + 4] + p2z * ro[off + 7] + p3z * ro[off + 10];
+        A[8] = p0z * ro[off + 2] + p1z * ro[off + 5] + p2z * ro[off + 8] + p3z * ro[off + 11];
+
+        qTmp[0] = this.tetQuat[t * 4]; qTmp[1] = this.tetQuat[t * 4 + 1];
+        qTmp[2] = this.tetQuat[t * 4 + 2]; qTmp[3] = this.tetQuat[t * 4 + 3];
+        extractRotation(A, qTmp, 3);
+        this.tetQuat[t * 4] = qTmp[0]; this.tetQuat[t * 4 + 1] = qTmp[1];
+        this.tetQuat[t * 4 + 2] = qTmp[2]; this.tetQuat[t * 4 + 3] = qTmp[3];
+        quatToMat3(qTmp, R);
+
+        const k = Math.min(0.82, shapeStiff * this.tetSkinFactor[t]);
+        // Apply corotational shape matching
+        const applySM = (idx3, o) => {
+          const rx = ro[o], ry = ro[o + 1], rz = ro[o + 2];
+          const gx = cx + R[0] * rx + R[1] * ry + R[2] * rz;
+          const gy = cy + R[3] * rx + R[4] * ry + R[5] * rz;
+          const gz = cz + R[6] * rx + R[7] * ry + R[8] * rz;
+          this.pos[idx3]     += (gx - this.pos[idx3]) * k;
+          this.pos[idx3 + 1] += (gy - this.pos[idx3 + 1]) * k;
+          this.pos[idx3 + 2] += (gz - this.pos[idx3 + 2]) * k;
+        };
+        applySM(a0, off);
+        applySM(a1, off + 3);
+        applySM(a2, off + 6);
+        applySM(a3, off + 9);
+
+        // XPBD Volume Preservation Constraint
+        const ux = this.pos[a1] - this.pos[a0], uy = this.pos[a1 + 1] - this.pos[a0 + 1], uz = this.pos[a1 + 2] - this.pos[a0 + 2];
+        const vx = this.pos[a2] - this.pos[a0], vy = this.pos[a2 + 1] - this.pos[a0 + 1], vz = this.pos[a2 + 2] - this.pos[a0 + 2];
+        const wx0 = this.pos[a3] - this.pos[a0], wy0 = this.pos[a3 + 1] - this.pos[a0 + 1], wz0 = this.pos[a3 + 2] - this.pos[a0 + 2];
+
+        const g3x = (uy * vz - uz * vy) / 6.0, g3y = (uz * vx - ux * vz) / 6.0, g3z = (ux * vy - uy * vx) / 6.0;
+        const g1x = (vy * wz0 - vz * wy0) / 6.0, g1y = (vz * wx0 - vx * wz0) / 6.0, g1z = (vx * wy0 - vy * wx0) / 6.0;
+        const g2x = (wy0 * uz - wz0 * uy) / 6.0, g2y = (wz0 * ux - wx0 * uz) / 6.0, g2z = (wx0 * uy - wy0 * ux) / 6.0;
+        const g0x = -(g1x + g2x + g3x), g0y = -(g1y + g2y + g3y), g0z = -(g1z + g2z + g3z);
+
+        const vol = g3x * wx0 + g3y * wy0 + g3z * wz0;
+        const C = vol - this.tetRestVol[t];
+        const w0 = this.invMass[i0], w1 = this.invMass[i1], w2 = this.invMass[i2], w3 = this.invMass[i3];
+        const denom =
+          w0 * (g0x * g0x + g0y * g0y + g0z * g0z) +
+          w1 * (g1x * g1x + g1y * g1y + g1z * g1z) +
+          w2 * (g2x * g2x + g2y * g2y + g2z * g2z) +
+          w3 * (g3x * g3x + g3y * g3y + g3z * g3z) + volAlpha;
+        if (denom > 1e-12) {
+          const lam = -C / denom;
+          this.pos[a0] += lam * w0 * g0x; this.pos[a0 + 1] += lam * w0 * g0y; this.pos[a0 + 2] += lam * w0 * g0z;
+          this.pos[a1] += lam * w1 * g1x; this.pos[a1 + 1] += lam * w1 * g1y; this.pos[a1 + 2] += lam * w1 * g1z;
+          this.pos[a2] += lam * w2 * g2x; this.pos[a2 + 1] += lam * w2 * g2y; this.pos[a2 + 2] += lam * w2 * g2z;
+          this.pos[a3] += lam * w3 * g3x; this.pos[a3 + 1] += lam * w3 * g3y; this.pos[a3 + 2] += lam * w3 * g3z;
+        }
+      }
+
+      // 4. Pointer grab on jelly (with twist around grab axis)
+      if (this.grab.active && this.grab.type === 'jelly') {
+        const ca = Math.cos(this.grab.twistAngle), sa = Math.sin(this.grab.twistAngle);
+        const tx = this.grab.target[0], ty = this.grab.target[1], tz = this.grab.target[2];
+        for (const gn of this.grab.nodes) {
+          const i3 = gn.idx * 3;
+          // Apply gentle Y-axis twist to offset
+          const rx = gn.restOffset[0] * ca - gn.restOffset[2] * sa;
+          const ry = gn.restOffset[1];
+          const rz = gn.restOffset[0] * sa + gn.restOffset[2] * ca;
+          const gx = tx + rx, gy = ty + ry, gz = tz + rz;
+          const k = 0.28 * gn.weight;
+          this.pos[i3]     += (gx - this.pos[i3]) * k;
+          this.pos[i3 + 1] += (gy - this.pos[i3 + 1]) * k;
+          this.pos[i3 + 2] += (gz - this.pos[i3 + 2]) * k;
+        }
+      }
+
+      // 5. Adhesive Bonds between Cavity Wall & Pit + Peeling / Re-adhesion
+      let activeBonds = 0;
+      const pitSeatWorld = vTmp2;
+      const relSeat = [
+        PIT_REST_CENTER[0] - this.peachRestCM[0],
+        PIT_REST_CENTER[1] - this.peachRestCM[1],
+        PIT_REST_CENTER[2] - this.peachRestCM[2],
+      ];
+      quatRotateVec(this.peachFrameQuat, relSeat[0], relSeat[1], relSeat[2], pitSeatWorld);
+      pitSeatWorld[0] += this.peachFramePos[0];
+      pitSeatWorld[1] += this.peachFramePos[1];
+      pitSeatWorld[2] += this.peachFramePos[2];
+
+      // Measure net pull vector in peach's best-fit rigid frame
+      const pullWorldX = this.pitPos[0] - pitSeatWorld[0];
+      const pullWorldY = this.pitPos[1] - pitSeatWorld[1];
+      const pullWorldZ = this.pitPos[2] - pitSeatWorld[2];
+      quatInvRotateVec(this.peachFrameQuat, pullWorldX, pullWorldY, pullWorldZ, vTmp);
+      const netPullOut = Math.max(0.0, vTmp[1]) + 0.35 * Math.hypot(vTmp[0], vTmp[2]);
+      const pitSeatDist = Math.hypot(pullWorldX, pullWorldY, pullWorldZ);
+
+      for (const b of this.bonds) {
+        if (b.strength > 0.01) {
+          const i3 = b.node * 3;
+          quatRotateVec(this.pitQuat, b.localAnchor[0], b.localAnchor[1], b.localAnchor[2], vTmp);
+          const ax = this.pitPos[0] + vTmp[0];
+          const ay = this.pitPos[1] + vTmp[1];
+          const az = this.pitPos[2] + vTmp[2];
+          const dx0 = ax - this.pos[i3], dy0 = ay - this.pos[i3 + 1], dz0 = az - this.pos[i3 + 2];
+          const dist = Math.hypot(dx0, dy0, dz0);
+
+          // Sustained pull peels bottom first (rimFactor=0), rim last (rimFactor=1)
+          const peelThresh = 0.09 + b.rimFactor * 0.10;
+          if (netPullOut > peelThresh) {
+            b.peelAccum += (netPullOut - peelThresh) * dt * (4.8 - b.rimFactor * 2.2);
+          } else {
+            b.peelAccum = Math.max(0.0, b.peelAccum - dt * 1.8);
+          }
+          if (b.peelAccum > 0.32 || dist > 0.34) {
+            b.strength = Math.max(0.0, b.strength - dt * 6.5);
+            if (b.strength <= 0.01) { b.strength = 0; b.rebindTimer = -0.6; }
+          }
+
+          if (b.strength > 0.01) {
+            activeBonds += b.strength;
+            const kBond = 0.22 * b.strength;
+            const wNode = this.invMass[b.node];
+            const wSum = wNode + this.pitInvMass;
+            const corrN = kBond * (wNode / wSum);
+            const corrP = kBond * (this.pitInvMass / wSum);
+            this.pos[i3]     += dx0 * corrN;
+            this.pos[i3 + 1] += dy0 * corrN;
+            this.pos[i3 + 2] += dz0 * corrN;
+            this.pitPos[0]   -= dx0 * corrP;
+            this.pitPos[1]   -= dy0 * corrP;
+            this.pitPos[2]   -= dz0 * corrP;
+          }
+        } else {
+          // Re-adhesion when loose pit rests back in cavity
+          if (b.rebindTimer < 0) {
+            b.rebindTimer += dt;
+          } else if (pitSeatDist < 0.24 && !(this.grab.active && this.grab.type === 'pit')) {
+            b.rebindTimer += dt;
+            if (b.rebindTimer > 0.25) {
+              b.strength = Math.min(1.0, b.strength + dt * 1.4);
+              activeBonds += b.strength;
+            }
+          }
+        }
+      }
+
+      // Gentle pull-back centering when loose pit sits in cavity
+      if (pitSeatDist < 0.26 && this.bondRatio < 0.95 && !(this.grab.active && this.grab.type === 'pit')) {
+        const pullK = 4.5 * dt;
+        this.pitVel[0] += (pitSeatWorld[0] - this.pitPos[0]) * pullK;
+        this.pitVel[1] += (pitSeatWorld[1] - this.pitPos[1]) * pullK;
+        this.pitVel[2] += (pitSeatWorld[2] - this.pitPos[2]) * pullK;
+        this.pitVel[0] *= 0.96; this.pitVel[1] *= 0.96; this.pitVel[2] *= 0.96;
+      }
+
+      // 6. Friction contact between Pit Rigid Body and every Jelly Particle
+      for (let i = 0; i < this.N; i++) {
+        const i3 = i * 3;
+        const rx = this.pos[i3] - this.pitPos[0];
+        const ry = this.pos[i3 + 1] - this.pitPos[1];
+        const rz = this.pos[i3 + 2] - this.pitPos[2];
+        if (rx * rx + ry * ry + rz * rz > 0.30) continue; // bounding sphere cull
+        quatInvRotateVec(this.pitQuat, rx, ry, rz, vTmp);
+        const d = pitBaseSDF(vTmp[0], vTmp[1], vTmp[2]);
+        if (d < 0.012) {
+          const g = sdfGrad(pitBaseSDF, vTmp[0], vTmp[1], vTmp[2], 0.006);
+          quatRotateVec(this.pitQuat, g[0], g[1], g[2], vTmp2);
+          const pen = 0.012 - d;
+          const wN = this.invMass[i];
+          const wSum = wN + this.pitInvMass;
+          this.pos[i3]     += vTmp2[0] * pen * (wN / wSum);
+          this.pos[i3 + 1] += vTmp2[1] * pen * (wN / wSum);
+          this.pos[i3 + 2] += vTmp2[2] * pen * (wN / wSum);
+          this.pitPos[0]   -= vTmp2[0] * pen * (this.pitInvMass / wSum);
+          this.pitPos[1]   -= vTmp2[1] * pen * (this.pitInvMass / wSum);
+          this.pitPos[2]   -= vTmp2[2] * pen * (this.pitInvMass / wSum);
+          // Tangential friction
+          const fric = 0.25;
+          const dvx = (this.pos[i3] - this.prevPos[i3]) - this.pitVel[0] * dt;
+          const dvy = (this.pos[i3 + 1] - this.prevPos[i3 + 1]) - this.pitVel[1] * dt;
+          const dvz = (this.pos[i3 + 2] - this.prevPos[i3 + 2]) - this.pitVel[2] * dt;
+          const vn = dvx * vTmp2[0] + dvy * vTmp2[1] + dvz * vTmp2[2];
+          this.pos[i3]     -= (dvx - vn * vTmp2[0]) * fric;
+          this.pos[i3 + 1] -= (dvy - vn * vTmp2[1]) * fric;
+          this.pos[i3 + 2] -= (dvz - vn * vTmp2[2]) * fric;
+        }
+      }
+
+      // 7. Floor Contact & Friction for Jelly Particles
+      for (let i = 0; i < this.N; i++) {
+        const i3 = i * 3;
+        if (this.pos[i3 + 1] < 0.0) {
+          const pen = -this.pos[i3 + 1];
+          this.pos[i3 + 1] = 0.0;
+          const dx0 = this.pos[i3] - this.prevPos[i3];
+          const dz0 = this.pos[i3 + 2] - this.prevPos[i3 + 2];
+          const slip = Math.hypot(dx0, dz0);
+          if (slip > 1e-6) {
+            const fric = Math.min(1.0, (0.55 * pen + 0.008) / slip);
+            this.pos[i3]     -= dx0 * fric;
+            this.pos[i3 + 2] -= dz0 * fric;
+          }
+        }
+        // Soft arena boundary so nothing flies off table
+        const rad = Math.hypot(this.pos[i3], this.pos[i3 + 2]);
+        if (rad > 3.2) {
+          const sc = 3.2 / rad;
+          this.pos[i3] *= sc; this.pos[i3 + 2] *= sc;
+        }
+      }
+
+      // 8. Sampled Floor Contact for Pit Rigid Body
+      const pts = this.pitMesh.samplePts;
+      for (let k = 0; k < pts.length; k += 3) {
+        quatRotateVec(this.pitQuat, pts[k], pts[k + 1], pts[k + 2], vTmp);
+        const wy = this.pitPos[1] + vTmp[1];
+        if (wy < 0.0) {
+          const pen = -wy;
+          this.pitPos[1] += pen * 0.45;
+          // Velocity at contact point
+          const vx = this.pitVel[0] + (this.pitAngVel[1] * vTmp[2] - this.pitAngVel[2] * vTmp[1]);
+          const vy = this.pitVel[1] + (this.pitAngVel[2] * vTmp[0] - this.pitAngVel[0] * vTmp[2]);
+          const vz = this.pitVel[2] + (this.pitAngVel[0] * vTmp[1] - this.pitAngVel[1] * vTmp[0]);
+          if (vy < 0) {
+            const jn = -(1.15) * vy * 0.35;
+            this.pitVel[1] += jn;
+            // Torque from normal impulse (r x [0, jn, 0])
+            this.pitAngVel[0] += (-vTmp[2] * jn) * this.pitInvInertiaLocal[0] * 0.25;
+            this.pitAngVel[2] += ( vTmp[0] * jn) * this.pitInvInertiaLocal[2] * 0.25;
+          }
+          // Floor friction on pit
+          const fDamp = 0.28;
+          this.pitVel[0] -= vx * fDamp * 0.15;
+          this.pitVel[2] -= vz * fDamp * 0.15;
+          this.pitAngVel[0] *= 0.96;
+          this.pitAngVel[1] *= 0.96;
+          this.pitAngVel[2] *= 0.96;
+        }
+      }
+      const pRad = Math.hypot(this.pitPos[0], this.pitPos[2]);
+      if (pRad > 3.0) {
+        this.pitPos[0] *= 3.0 / pRad; this.pitPos[2] *= 3.0 / pRad;
+        this.pitVel[0] *= -0.4; this.pitVel[2] *= -0.4;
+      }
+
+      // 9. Update Velocities + Edge-Relative Damping
+      const invDt = 1.0 / dt;
+      const globalDamp = Math.exp(-this.damping * 1.2 * dt);
+      for (let i = 0; i < this.N; i++) {
+        const i3 = i * 3;
+        this.vel[i3]     = (this.pos[i3]     - this.prevPos[i3])     * invDt * globalDamp;
+        this.vel[i3 + 1] = (this.pos[i3 + 1] - this.prevPos[i3 + 1]) * invDt * globalDamp;
+        this.vel[i3 + 2] = (this.pos[i3 + 2] - this.prevPos[i3 + 2]) * invDt * globalDamp;
+      }
+
+      // Edge-relative velocity damping (kills high-freq tet jitter, preserves jelly wobble)
+      const edgeDamp = this.damping * 0.16;
+      const edges = this.edges;
+      for (let e = 0; e < edges.length; e += 2) {
+        const a = edges[e] * 3, b = edges[e + 1] * 3;
+        let dx0 = this.pos[b] - this.pos[a];
+        let dy0 = this.pos[b + 1] - this.pos[a + 1];
+        let dz0 = this.pos[b + 2] - this.pos[a + 2];
+        const l2 = dx0 * dx0 + dy0 * dy0 + dz0 * dz0;
+        if (l2 < 1e-8) continue;
+        const dvx = this.vel[b] - this.vel[a];
+        const dvy = this.vel[b + 1] - this.vel[a + 1];
+        const dvz = this.vel[b + 2] - this.vel[a + 2];
+        const proj = ((dvx * dx0 + dvy * dy0 + dvz * dz0) / l2) * edgeDamp;
+        const jx = dx0 * proj, jy = dy0 * proj, jz = dz0 * proj;
+        this.vel[a] += jx; this.vel[a + 1] += jy; this.vel[a + 2] += jz;
+        this.vel[b] -= jx; this.vel[b + 1] -= jy; this.vel[b + 2] -= jz;
+      }
+
+      // Gentle pit air damping
+      const pitAir = Math.exp(-0.55 * dt);
+      this.pitVel[0] *= pitAir; this.pitVel[1] *= pitAir; this.pitVel[2] *= pitAir;
+      this.pitAngVel[0] *= pitAir; this.pitAngVel[1] *= pitAir; this.pitAngVel[2] *= pitAir;
+
+      if (s === substeps - 1) {
+        this.bondRatio = this.bonds.length > 0 ? activeBonds / this.bonds.length : 0;
+        this.pitDetached = this.bondRatio < 0.12;
+      }
+    }
+
+    // Update best-fit frame and current volume telemetry once per frame
+    this.updatePeachBestFitFrame();
+    let curVol = 0;
+    for (let t = 0; t < this.T; t++) {
+      const a0 = st[t * 4] * 3, a1 = st[t * 4 + 1] * 3, a2 = st[t * 4 + 2] * 3, a3 = st[t * 4 + 3] * 3;
+      const ux = this.pos[a1] - this.pos[a0], uy = this.pos[a1 + 1] - this.pos[a0 + 1], uz = this.pos[a1 + 2] - this.pos[a0 + 2];
+      const vx = this.pos[a2] - this.pos[a0], vy = this.pos[a2 + 1] - this.pos[a0 + 1], vz = this.pos[a2 + 2] - this.pos[a0 + 2];
+      const wx = this.pos[a3] - this.pos[a0], wy = this.pos[a3 + 1] - this.pos[a0 + 1], wz = this.pos[a3 + 2] - this.pos[a0 + 2];
+      curVol += ((uy * vz - uz * vy) * wx + (uz * vx - ux * vz) * wy + (ux * vy - uy * vx) * wz) / 6.0;
+    }
+    this.volumeRatio = curVol / this.totalRestVol;
+  }
+}
+
+// ============================================================================
+// 8. WGSL SHADERS (SHADOW, CONTACT AO, SCENE+DEPTH, THICKNESS, JELLY, WIRE)
+// ============================================================================
+const COMMON_WGSL = /* wgsl */ `
+struct FrameUniforms {
+  viewProj: mat4x4<f32>,
+  view: mat4x4<f32>,
+  invViewProj: mat4x4<f32>,
+  lightViewProj: mat4x4<f32>,
+  aoViewProj: mat4x4<f32>,
+  pitModel: mat4x4<f32>,
+  cameraPos: vec4<f32>,
+  lightDir: vec4<f32>,
+  screenInfo: vec4<f32>, // width, height, near, far
+  params: vec4<f32>,     // cultivar (0=yellow,1=white,2=nectarine), time, showMesh, unused
+};
+
+@group(0) @binding(0) var<uniform> U: FrameUniforms;
+
+fn hash31(p: vec3<f32>) -> f32 {
+  var q = fract(p * 0.1031);
+  q += dot(q, q.yzx + 33.33);
+  return fract((q.x + q.y) * q.z);
+}
+
+fn vnoise(p: vec3<f32>) -> f32 {
+  let i = floor(p);
+  let f = fract(p);
+  let u = f * f * (3.0 - 2.0 * f);
+  return mix(
+    mix(mix(hash31(i + vec3(0.0,0.0,0.0)), hash31(i + vec3(1.0,0.0,0.0)), u.x),
+        mix(hash31(i + vec3(0.0,1.0,0.0)), hash31(i + vec3(1.0,1.0,0.0)), u.x), u.y),
+    mix(mix(hash31(i + vec3(0.0,0.0,1.0)), hash31(i + vec3(1.0,0.0,1.0)), u.x),
+        mix(hash31(i + vec3(0.0,1.0,1.0)), hash31(i + vec3(1.0,1.0,1.0)), u.x), u.y),
+    u.z
+  );
+}
+
+fn fbm(p_in: vec3<f32>) -> f32 {
+  var p = p_in;
+  var v = 0.0;
+  var a = 0.5;
+  for (var i = 0; i < 4; i++) {
+    v += a * vnoise(p);
+    p = p * 2.04 + vec3(1.7, 9.2, 4.3);
+    a *= 0.5;
+  }
+  return v;
+}
+
+fn pitRestDist(rp: vec3<f32>) -> f32 {
+  let q = (rp - vec3<f32>(0.0, 0.79, 0.0)) / vec3<f32>(0.43, 0.24, 0.29);
+  return (length(q) - 1.0) * 0.28;
+}
+`;
+
+const SHADOW_WGSL = COMMON_WGSL + /* wgsl */ `
+@vertex fn vs_peach(@location(0) pos: vec3<f32>) -> @builtin(position) vec4<f32> {
+  return U.lightViewProj * vec4<f32>(pos, 1.0);
+}
+@vertex fn vs_pit(@location(0) pos: vec3<f32>) -> @builtin(position) vec4<f32> {
+  return U.lightViewProj * U.pitModel * vec4<f32>(pos, 1.0);
+}
+`;
+
+const CONTACT_AO_WGSL = COMMON_WGSL + /* wgsl */ `
+struct Out {
+  @builtin(position) clip: vec4<f32>,
+  @location(0) worldY: f32,
+};
+@vertex fn vs_peach(@location(0) pos: vec3<f32>) -> Out {
+  var o: Out;
+  o.clip = U.aoViewProj * vec4<f32>(pos, 1.0);
+  o.worldY = pos.y;
+  return o;
+}
+@vertex fn vs_pit(@location(0) pos: vec3<f32>) -> Out {
+  var o: Out;
+  let wp = (U.pitModel * vec4<f32>(pos, 1.0)).xyz;
+  o.clip = U.aoViewProj * vec4<f32>(wp, 1.0);
+  o.worldY = wp.y;
+  return o;
+}
+@fragment fn fs_ao(in: Out) -> @location(0) vec4<f32> {
+  return vec4<f32>(max(in.worldY, 0.0), 1.0, 0.0, 1.0);
+}
+`;
+
+const SCENE_WGSL = COMMON_WGSL + /* wgsl */ `
+@group(1) @binding(0) var shadowTex: texture_depth_2d;
+@group(1) @binding(1) var shadowSamp: sampler_comparison;
+@group(1) @binding(2) var aoTex: texture_2d<f32>;
+@group(1) @binding(3) var linSamp: sampler;
+
+struct SceneOut {
+  @location(0) color: vec4<f32>,
+  @location(1) depth: vec4<f32>,
+};
+
+fn sampleShadow(wp: vec3<f32>) -> f32 {
+  let lp = U.lightViewProj * vec4<f32>(wp, 1.0);
+  let uv = vec2<f32>(lp.x * 0.5 + 0.5, 0.5 - lp.y * 0.5);
+  let inBounds = uv.x >= 0.0 && uv.x <= 1.0 && uv.y >= 0.0 && uv.y <= 1.0;
+  let cuv = clamp(uv, vec2<f32>(0.002), vec2<f32>(0.998));
+  let z = lp.z - 0.0018;
+  let texel = 1.0 / 1536.0;
+  var sum = 0.0;
+  for (var x = -1; x <= 1; x++) {
+    for (var y = -1; y <= 1; y++) {
+      sum += textureSampleCompare(shadowTex, shadowSamp, cuv + vec2<f32>(f32(x), f32(y)) * texel * 1.6, z);
+    }
+  }
+  return select(1.0, sum / 9.0, inBounds);
+}
+
+fn sampleContactAO(wp: vec3<f32>) -> f32 {
+  let ap = U.aoViewProj * vec4<f32>(wp, 1.0);
+  let uv = vec2<f32>(ap.x * 0.5 + 0.5, 0.5 - ap.y * 0.5);
+  let inBounds = uv.x >= 0.02 && uv.x <= 0.98 && uv.y >= 0.02 && uv.y <= 0.98;
+  let cuv = clamp(uv, vec2<f32>(0.01), vec2<f32>(0.99));
+  let texel = 1.0 / 512.0;
+  var occ = 0.0;
+  for (var x = -2; x <= 2; x++) {
+    for (var y = -2; y <= 2; y++) {
+      let s = textureSample(aoTex, linSamp, cuv + vec2<f32>(f32(x), f32(y)) * texel * 3.2);
+      if (s.y > 0.5) {
+        let closeness = 1.0 - smoothstep(0.0, 0.38, s.x);
+        occ += closeness;
+      }
+    }
+  }
+  return select(1.0, 1.0 - (occ / 25.0) * 0.58, inBounds);
+}
+
+// --- Studio Floor ---
+struct FloorOut {
+  @builtin(position) clip: vec4<f32>,
+  @location(0) wp: vec3<f32>,
+  @location(1) linDepth: f32,
+};
+
+@vertex fn vs_floor(@location(0) pos: vec3<f32>) -> FloorOut {
+  var o: FloorOut;
+  o.wp = pos;
+  let vp = U.view * vec4<f32>(pos, 1.0);
+  o.linDepth = -vp.z;
+  o.clip = U.viewProj * vec4<f32>(pos, 1.0);
+  return o;
+}
+
+@fragment fn fs_floor(in: FloorOut) -> SceneOut {
+  // Bright gallery alabaster specimen-sheet paper with crisp metric grid
+  let radial = length(in.wp.xz);
+  var base = mix(vec3<f32>(0.985, 0.976, 0.958), vec3<f32>(0.905, 0.892, 0.868), smoothstep(0.7, 5.8, radial));
+
+  // Fine specimen grid lines (every 0.5 units)
+  let gx = abs(fract(in.wp.x * 2.0 + 0.5) - 0.5) / max(fwidth(in.wp.x * 2.0), 1e-4);
+  let gz = abs(fract(in.wp.z * 2.0 + 0.5) - 0.5) / max(fwidth(in.wp.z * 2.0), 1e-4);
+  let line = 1.0 - min(min(gx, gz), 1.0);
+  let gridFade = 1.0 - smoothstep(1.9, 4.8, radial);
+  base = mix(base, vec3<f32>(0.76, 0.74, 0.70), line * 0.22 * gridFade);
+
+  // Subtle paper fiber grain
+  let grain = (vnoise(in.wp * 34.0) - 0.5) * 0.010;
+  base += vec3<f32>(grain);
+
+  let shadow = sampleShadow(in.wp);
+  let ao = sampleContactAO(in.wp);
+
+  // Luminous translucent jelly caustic tint inside the peach shadow
+  let cult = i32(round(U.params.x));
+  var causticTint = vec3<f32>(1.00, 0.68, 0.28);
+  if (cult == 1) { causticTint = vec3<f32>(1.00, 0.76, 0.78); }
+  if (cult == 2) { causticTint = vec3<f32>(1.00, 0.50, 0.16); }
+
+  let shadowCol = mix(vec3<f32>(0.76, 0.71, 0.67) * mix(vec3<f32>(1.0), causticTint, 0.48), vec3<f32>(1.0), shadow);
+  let col = base * shadowCol * mix(0.60, 1.0, ao);
+
+  var out: SceneOut;
+  out.color = vec4<f32>(col, 1.0);
+  out.depth = vec4<f32>(in.linDepth, 0.0, 0.0, 1.0);
+  return out;
+}
+
+// --- Sculpted Woody Pit ---
+struct PitOut {
+  @builtin(position) clip: vec4<f32>,
+  @location(0) wp: vec3<f32>,
+  @location(1) wn: vec3<f32>,
+  @location(2) groove: f32,
+  @location(3) fiber: f32,
+  @location(4) linDepth: f32,
+};
+
+@vertex fn vs_pit(
+  @location(0) pos: vec3<f32>,
+  @location(1) norm: vec3<f32>,
+  @location(2) groove: f32,
+  @location(3) fiber: f32
+) -> PitOut {
+  var o: PitOut;
+  let wp = (U.pitModel * vec4<f32>(pos, 1.0)).xyz;
+  let wn = normalize((U.pitModel * vec4<f32>(norm, 0.0)).xyz);
+  o.wp = wp;
+  o.wn = wn;
+  o.groove = groove;
+  o.fiber = fiber;
+  let vp = U.view * vec4<f32>(wp, 1.0);
+  o.linDepth = -vp.z;
+  o.clip = U.viewProj * vec4<f32>(wp, 1.0);
+  return o;
+}
+
+@fragment fn fs_pit(in: PitOut) -> SceneOut {
+  // Micro-bump normal perturbation from groove & fine wood grain using screen-space derivatives
+  let micro = fbm(in.wp * 42.0) * 0.35 + in.groove * 0.9;
+  let dpdxW = dpdx(in.wp);
+  let dpdyW = dpdy(in.wp);
+  let dmdx = dpdx(micro);
+  let dmdy = dpdy(micro);
+  let N0 = normalize(in.wn);
+  let bumpN = normalize(N0 - (dpdxW * dmdx + dpdyW * dmdy) * 14.0);
+  let N = normalize(mix(N0, bumpN, 0.55));
+
+  let L = normalize(U.lightDir.xyz);
+  let L2 = normalize(vec3<f32>(-0.65, 0.55, -0.52));
+  let V = normalize(U.cameraPos.xyz - in.wp);
+  let H = normalize(L + V);
+
+  // Rich roasted mahogany-cedar ridges, espresso worm grooves & wet crimson fiber flecks
+  let woodRidge = vec3<f32>(0.46, 0.22, 0.13);
+  let woodGroove = vec3<f32>(0.10, 0.032, 0.022);
+  let redFiber = vec3<f32>(0.68, 0.08, 0.10);
+  let grainTint = 0.88 + 0.24 * vnoise(in.wp * 55.0);
+  var albedo = mix(woodRidge * grainTint, woodGroove, smoothstep(0.10, 0.78, in.groove));
+  albedo = mix(albedo, redFiber, in.fiber * 0.58);
+
+  let wrap = max((dot(N, L) + 0.30) / 1.30, 0.0);
+  let rimLight = max(dot(N, L2), 0.0) * 0.28;
+  let shadow = mix(0.42, 1.0, sampleShadow(in.wp));
+  let cavityAO = 1.0 - in.groove * 0.64;
+
+  // Low-gloss organic woody sheen
+  let spec = pow(max(dot(N, H), 0.0), 22.0) * 0.11 * (1.0 - in.groove * 0.75);
+  let hemi = mix(vec3<f32>(0.22, 0.15, 0.13), vec3<f32>(0.98, 0.96, 0.93), N.y * 0.5 + 0.5);
+
+  let col = albedo * (hemi * 0.40 + vec3<f32>(1.0, 0.96, 0.90) * wrap * 0.88 * shadow + vec3<f32>(0.85, 0.90, 1.0) * rimLight) * cavityAO
+          + vec3<f32>(0.98, 0.88, 0.82) * spec * shadow;
+
+  var out: SceneOut;
+  out.color = vec4<f32>(col, 1.0);
+  out.depth = vec4<f32>(in.linDepth, 1.0, 0.0, 1.0);
+  return out;
+}
+
+// --- Internal Micro-Bubbles ---
+struct BubOut {
+  @builtin(position) clip: vec4<f32>,
+  @location(0) wp: vec3<f32>,
+  @location(1) wn: vec3<f32>,
+  @location(2) linDepth: f32,
+};
+
+@vertex fn vs_bubble(@location(0) pos: vec3<f32>, @location(1) norm: vec3<f32>) -> BubOut {
+  var o: BubOut;
+  o.wp = pos;
+  o.wn = norm;
+  let vp = U.view * vec4<f32>(pos, 1.0);
+  o.linDepth = -vp.z;
+  o.clip = U.viewProj * vec4<f32>(pos, 1.0);
+  return o;
+}
+
+@fragment fn fs_bubble(in: BubOut) -> SceneOut {
+  let N = normalize(in.wn);
+  let V = normalize(U.cameraPos.xyz - in.wp);
+  let L = normalize(U.lightDir.xyz);
+  let H = normalize(L + V);
+  let fres = pow(1.0 - max(dot(N, V), 0.0), 2.5);
+  let spec = pow(max(dot(N, H), 0.0), 96.0);
+  let col = vec3<f32>(0.98, 0.95, 0.88) * (0.45 + 0.55 * fres) + vec3<f32>(1.0) * spec * 1.4;
+  var out: SceneOut;
+  out.color = vec4<f32>(col, 1.0);
+  out.depth = vec4<f32>(in.linDepth, 2.0, 0.0, 1.0);
+  return out;
+}
+`;
+
+const THICKNESS_WGSL = COMMON_WGSL + /* wgsl */ `
+struct TOut {
+  @builtin(position) clip: vec4<f32>,
+  @location(0) linDepth: f32,
+};
+
+@vertex fn vs_thick(@location(0) pos: vec3<f32>) -> TOut {
+  var o: TOut;
+  let vp = U.view * vec4<f32>(pos, 1.0);
+  o.linDepth = -vp.z;
+  o.clip = U.viewProj * vec4<f32>(pos, 1.0);
+  return o;
+}
+
+@fragment fn fs_back(in: TOut) -> @location(0) vec4<f32> {
+  return vec4<f32>(in.linDepth, 0.0, 0.0, 1.0);
+}
+
+@fragment fn fs_front(in: TOut) -> @location(0) vec4<f32> {
+  return vec4<f32>(0.0, in.linDepth, 0.0, 1.0);
+}
+`;
+
+const JELLY_WGSL = COMMON_WGSL + /* wgsl */ `
+@group(1) @binding(0) var sceneColorTex: texture_2d<f32>;
+@group(1) @binding(1) var sceneDepthTex: texture_2d<f32>;
+@group(1) @binding(2) var thickTex: texture_2d<f32>;
+@group(1) @binding(3) var shadowTex: texture_depth_2d;
+@group(1) @binding(4) var shadowSamp: sampler_comparison;
+@group(1) @binding(5) var linSamp: sampler;
+
+struct JOut {
+  @builtin(position) clip: vec4<f32>,
+  @location(0) wp: vec3<f32>,
+  @location(1) wn: vec3<f32>,
+  @location(2) restPos: vec3<f32>,
+  @location(3) matW: vec3<f32>, // skin, cavity, cut
+  @location(4) linDepth: f32,
+};
+
+@vertex fn vs_jelly(
+  @location(0) pos: vec3<f32>,
+  @location(1) norm: vec3<f32>,
+  @location(2) restPos: vec3<f32>,
+  @location(3) matW: vec3<f32>
+) -> JOut {
+  var o: JOut;
+  o.wp = pos;
+  o.wn = norm;
+  o.restPos = restPos;
+  o.matW = matW;
+  let vp = U.view * vec4<f32>(pos, 1.0);
+  o.linDepth = -vp.z;
+  o.clip = U.viewProj * vec4<f32>(pos, 1.0);
+  return o;
+}
+
+fn sampleShadow(wp: vec3<f32>) -> f32 {
+  let lp = U.lightViewProj * vec4<f32>(wp, 1.0);
+  let uv = vec2<f32>(lp.x * 0.5 + 0.5, 0.5 - lp.y * 0.5);
+  let inBounds = uv.x >= 0.0 && uv.x <= 1.0 && uv.y >= 0.0 && uv.y <= 1.0;
+  let cuv = clamp(uv, vec2<f32>(0.002), vec2<f32>(0.998));
+  let s = textureSampleCompare(shadowTex, shadowSamp, cuv, lp.z - 0.0025);
+  return select(1.0, s, inBounds);
+}
+
+@fragment fn fs_jelly(in: JOut) -> @location(0) vec4<f32> {
+  let screenUV = in.clip.xy / U.screenInfo.xy;
+  let thickSample = textureSample(thickTex, linSamp, screenUV);
+  let rawThick = max(thickSample.x - thickSample.y, 0.02);
+
+  let bgDepth0 = textureSample(sceneDepthTex, linSamp, screenUV).x;
+  let shadowRaw = sampleShadow(in.wp);
+
+  // Use silky-smooth Laplacian-smoothed vertex normal (avoids screen-space derivative faceting on jelly)
+  let rp = in.restPos;
+  let N = normalize(in.wn);
+
+  let V = normalize(U.cameraPos.xyz - in.wp);
+  let L = normalize(U.lightDir.xyz);
+  let L2 = normalize(vec3<f32>(-0.72, 0.62, -0.45)); // Cool studio fill/rim softbox
+  let H = normalize(L + V);
+  let H2 = normalize(L2 + V);
+  let ndv = max(dot(N, V), 0.001);
+  let ndl = max(dot(N, L), 0.0);
+
+  let maxDepth = max(bgDepth0 - in.linDepth, 0.02);
+  let thickness = clamp(min(rawThick, maxDepth * 1.15), 0.02, 2.2);
+
+  // Screen-space refraction with crisp dispersion
+  let viewN = normalize((U.view * vec4<f32>(N, 0.0)).xyz);
+  let iorScale = 0.052 * smoothstep(0.0, 0.60, thickness);
+  let refrOffset = -viewN.xy * iorScale;
+
+  let uvR = clamp(screenUV + refrOffset * 0.94, vec2<f32>(0.002), vec2<f32>(0.998));
+  let uvG = clamp(screenUV + refrOffset * 1.00, vec2<f32>(0.002), vec2<f32>(0.998));
+  let uvB = clamp(screenUV + refrOffset * 1.06, vec2<f32>(0.002), vec2<f32>(0.998));
+
+  let dR = textureSample(sceneDepthTex, linSamp, uvR).x;
+  let dG = textureSample(sceneDepthTex, linSamp, uvG).x;
+  let dB = textureSample(sceneDepthTex, linSamp, uvB).x;
+
+  let bgR = select(textureSample(sceneColorTex, linSamp, screenUV).r, textureSample(sceneColorTex, linSamp, uvR).r, dR > in.linDepth - 0.04);
+  let bgG = select(textureSample(sceneColorTex, linSamp, screenUV).g, textureSample(sceneColorTex, linSamp, uvG).g, dG > in.linDepth - 0.04);
+  let bgB = select(textureSample(sceneColorTex, linSamp, screenUV).b, textureSample(sceneColorTex, linSamp, uvB).b, dB > in.linDepth - 0.04);
+  let refractedBG = vec3<f32>(bgR, bgG, bgB);
+
+  // Occlude jelly cleanly behind foreground opaque pit (4x MSAA compatible depth test)
+  if (in.linDepth > bgDepth0 + 0.006) {
+    discard;
+  }
+
+  // ---- Static-Space SDF Material Regions ----
+  let cult = i32(round(U.params.x)); // 0=Yellow, 1=White, 2=Nectarine
+
+  // 1. Ruby ring around pit cavity (irregular fractured pomegranate-ruby ring + crisp radial crimson fibers)
+  let dPit = pitRestDist(rp);
+  let ringNoise = fbm(rp * 7.2 + vec3<f32>(2.1, 0.4, 1.7));
+  let ringDist = dPit + (ringNoise - 0.5) * 0.13;
+  let rubyRing = smoothstep(0.23, 0.01, ringDist) * smoothstep(-0.04, 0.015, dPit);
+
+  let ang = atan2(rp.z, rp.x);
+  let fiberNoise = vnoise(vec3<f32>(ang * 18.0, rp.y * 14.0, dPit * 22.0));
+  let fineFibers = smoothstep(0.62, 0.85, fiberNoise) * smoothstep(0.45, 0.03, dPit);
+  let rubyMask = clamp(rubyRing * 0.92 + fineFibers * 0.72, 0.0, 1.0);
+
+  // 2. Skin blush bleeding delicately into outer flesh
+  let blushPatch = smoothstep(0.30, 0.72, fbm(rp * 2.2 + vec3<f32>(0.6, -0.3, 1.2)) + 0.22 * rp.z);
+  let outerProx = smoothstep(0.24, 0.0, 1.0 - length(vec3<f32>(rp.x / 1.08, (rp.y - 0.82) / 0.86, rp.z / 0.96)));
+  let blushBleed = blushPatch * outerProx * 0.46;
+
+  // Refined Jewel-Like Cultivar Palettes (clearer Beer-Lambert absorption, luminous warm glow)
+  var sigmaFlesh   = vec3<f32>(0.09, 0.62, 2.55);   // Yellow Peach: honey-apricot amber gel
+  var scatterFlesh = vec3<f32>(1.00, 0.78, 0.22);
+  var skinBase     = vec3<f32>(0.99, 0.79, 0.30);
+  var skinBlush    = vec3<f32>(0.88, 0.19, 0.22);   // Ripe carmine-coral blush
+  var rubyColor    = vec3<f32>(0.78, 0.05, 0.16);   // Luminous pomegranate-ruby
+  var rubySigma    = vec3<f32>(0.32, 3.80, 3.90);
+
+  if (cult == 1) {
+    // White Peach: translucent rose-quartz & porcelain-ivory jelly, sakura-pink blush
+    sigmaFlesh   = vec3<f32>(0.10, 0.34, 0.42);
+    scatterFlesh = vec3<f32>(1.00, 0.91, 0.89);
+    skinBase     = vec3<f32>(0.98, 0.92, 0.86);
+    skinBlush    = vec3<f32>(0.92, 0.30, 0.44);
+    rubyColor    = vec3<f32>(0.84, 0.08, 0.26);
+    rubySigma    = vec3<f32>(0.26, 3.20, 2.90);
+  } else if (cult == 2) {
+    // Nectarine: rich golden-tangerine crystal gel, deep glossy crimson skin
+    sigmaFlesh   = vec3<f32>(0.08, 0.82, 3.25);
+    scatterFlesh = vec3<f32>(1.00, 0.62, 0.14);
+    skinBase     = vec3<f32>(0.96, 0.56, 0.14);
+    skinBlush    = vec3<f32>(0.68, 0.05, 0.12);
+    rubyColor    = vec3<f32>(0.72, 0.03, 0.11);
+    rubySigma    = vec3<f32>(0.38, 4.20, 4.60);
+  }
+
+  // Beer-Lambert optical transmission through jelly thickness
+  let sigma = mix(sigmaFlesh, rubySigma, rubyMask * 0.78) + vec3<f32>(0.05, 0.88, 0.96) * blushBleed;
+  let transmittance = exp(-sigma * thickness * 1.05);
+
+  // Jewel-like internal forward & subsurface scattering (less milky, more glowing depth)
+  let backLight = pow(clamp(dot(V, -L + N * 0.32), 0.0, 1.0), 3.2);
+  let rimBack   = pow(clamp(dot(V, -L2 + N * 0.30), 0.0, 1.0), 2.8);
+  let shadow = mix(0.58, 1.0, shadowRaw);
+  let sssTint = mix(scatterFlesh, rubyColor, rubyMask * 0.70);
+  let sssDepth = (1.0 - exp(-thickness * 1.15)) * exp(-thickness * 0.22);
+  let sssAmount = sssDepth * (0.24 + 0.36 * ndl * shadow + 0.72 * backLight + 0.32 * rimBack);
+  var jellyCol = refractedBG * transmittance + sssTint * sssAmount * 0.88;
+
+  // Crisp jewel-ruby ring & fine crimson fiber clarity on cut/cavity walls
+  jellyCol = mix(jellyCol, rubyColor * (0.58 + 0.52 * ndl + 0.30 * backLight), rubyMask * (0.24 + 0.36 * in.matW.y));
+
+  // 3. Outer Skin Layer (mottled blush + delicate lenticel speckles + velvet fuzz vs glossy nectarine)
+  let skinW = in.matW.x;
+  if (skinW > 0.001) {
+    let mottle = smoothstep(0.26, 0.76, fbm(rp * 2.4 + vec3<f32>(0.4, 0.1, 0.9)) + 0.26 * rp.z);
+    let speckles = smoothstep(0.80, 0.92, vnoise(rp * 48.0));
+    var skinCol = mix(skinBase, skinBlush, mottle);
+    skinCol = mix(skinCol, vec3<f32>(1.00, 0.95, 0.82), speckles * 0.38);
+    let skinLit = skinCol * (0.38 + 0.72 * ndl * shadow + 0.16 * max(dot(N, L2), 0.0));
+
+    // Translucent peel over glowing jelly
+    jellyCol = mix(jellyCol, skinLit, skinW * 0.66);
+
+    if (cult != 2) {
+      // Soft velvety peach fuzz sheen at grazing angles
+      let velvet = pow(1.0 - ndv, 3.0) * (0.55 + 0.45 * max(dot(N, L) + 0.35, 0.0));
+      let fuzzCol = mix(vec3<f32>(1.0, 0.96, 0.88), vec3<f32>(1.0, 0.93, 0.94), f32(cult));
+      jellyCol += fuzzCol * velvet * skinW * 0.52;
+    }
+  }
+
+  // Dual-Softbox Studio Fresnel Reflections & Razor-Sharp Wet Jelly Specular
+  let isNectarine = select(0.0, 1.0, cult == 2);
+  let f0 = mix(0.032, 0.050, isNectarine * skinW + in.matW.z);
+  let fresnel = f0 + (1.0 - f0) * pow(1.0 - ndv, 4.6);
+
+  let R = reflect(-V, N);
+  let envTop = vec3<f32>(1.00, 0.99, 0.98);
+  let envBot = vec3<f32>(0.86, 0.82, 0.78);
+  let softbox = smoothstep(0.65, 0.88, dot(R, L)) * 0.75 + smoothstep(0.72, 0.92, dot(R, L2)) * 0.38;
+  let envCol = mix(envBot, envTop, smoothstep(-0.15, 0.75, R.y)) + vec3<f32>(1.0, 0.99, 0.97) * softbox;
+
+  let glossFactor = mix(1.0 - skinW * 0.68, 1.0, isNectarine);
+  let specSharp  = pow(max(dot(N, H), 0.0), mix(220.0, 46.0, skinW * (1.0 - isNectarine))) * 1.25 * glossFactor;
+  let specSharp2 = pow(max(dot(N, H2), 0.0), 140.0) * 0.42 * glossFactor;
+  let specBroad  = pow(max(dot(N, H), 0.0), 26.0) * 0.14 * glossFactor;
+
+  let finalCol = mix(jellyCol, envCol, fresnel * (0.58 * glossFactor + 0.14))
+               + vec3<f32>(1.0, 0.99, 0.96) * (specSharp + specBroad) * shadow
+               + vec3<f32>(0.90, 0.95, 1.00) * specSharp2;
+
+  // Clean filmic tone mapping preserving vibrant fruit saturation
+  let mapped = (finalCol * (2.51 * finalCol + 0.03)) / (finalCol * (2.43 * finalCol + 0.59) + 0.14);
+  return vec4<f32>(clamp(mapped, vec3<f32>(0.0), vec3<f32>(1.0)), 1.0);
+}
+`;
+
+const WIRE_WGSL = COMMON_WGSL + /* wgsl */ `
+@vertex fn vs_wire(@location(0) pos: vec3<f32>) -> @builtin(position) vec4<f32> {
+  return U.viewProj * vec4<f32>(pos, 1.0);
+}
+@fragment fn fs_wire() -> @location(0) vec4<f32> {
+  return vec4<f32>(0.14, 0.12, 0.10, 0.42);
+}
+`;
+
+const BLIT_WGSL = /* wgsl */ `
+@group(0) @binding(0) var srcTex: texture_2d<f32>;
+@group(0) @binding(1) var srcSamp: sampler;
+struct VOut { @builtin(position) pos: vec4<f32>, @location(0) uv: vec2<f32> };
+@vertex fn vs_blit(@builtin(vertex_index) vid: u32) -> VOut {
+  var pts = array<vec2<f32>, 3>(vec2(-1.0, -1.0), vec2(3.0, -1.0), vec2(-1.0, 3.0));
+  var o: VOut;
+  o.pos = vec4<f32>(pts[vid], 0.0, 1.0);
+  o.uv = vec2<f32>(pts[vid].x * 0.5 + 0.5, 0.5 - pts[vid].y * 0.5);
+  return o;
+}
+@fragment fn fs_blit(in: VOut) -> @location(0) vec4<f32> {
+  let c = textureSample(srcTex, srcSamp, in.uv).rgb;
+  let mapped = (c * (2.51 * c + 0.03)) / (c * (2.43 * c + 0.59) + 0.14);
+  return vec4<f32>(clamp(mapped, vec3<f32>(0.0), vec3<f32>(1.0)), 1.0);
+}
+`;
+
+// ============================================================================
+// 9. MAIN APPLICATION & WEBGPU PIPELINE
+// ============================================================================
+async function main() {
+  const showFallback = (msg) => {
+    document.getElementById('loading').classList.add('hidden');
+    document.getElementById('fallback-msg').textContent = msg;
+    document.getElementById('fallback').style.display = 'flex';
+  };
+
+  if (!navigator.gpu) {
+    showFallback('当前浏览器未提供 navigator.gpu（WebGPU API）。请使用较新版 Chrome / Edge 并开启硬件加速。');
+    return;
+  }
+  const adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' });
+  if (!adapter) {
+    showFallback('未能获取 WebGPU 图形适配器，请检查浏览器硬件加速设置或显卡驱动。');
+    return;
+  }
+  const device = await adapter.requestDevice();
+  device.lost.then(info => console.error('WebGPU device lost:', info.message));
+
+  const canvas = document.getElementById('gpu-canvas');
+  const ctx = canvas.getContext('webgpu');
+  const format = navigator.gpu.getPreferredCanvasFormat();
+
+  // Build meshes & physics
+  const simMesh = buildSimulationMesh();
+  const renderMesh = buildPeachRenderMesh(simMesh);
+  const pitMesh = buildPitMesh();
+  const bubbleData = buildBubbles(simMesh, renderMesh, 46);
+  const physics = new PeachPhysics(simMesh, pitMesh);
+
+  document.getElementById('mesh-stats').textContent =
+    `XPBD 60 Hz × 10 substeps · ${simMesh.numParticles} 粒子 / ${simMesh.numTets} 四面体 · ${renderMesh.indices.length / 3} 渲染三角面`;
+
+  // Floor quad
+  const floorVerts = new Float32Array([
+    -6, 0, -6,  0, 1, 0,
+     6, 0, -6,  0, 1, 0,
+     6, 0,  6,  0, 1, 0,
+    -6, 0, -6,  0, 1, 0,
+     6, 0,  6,  0, 1, 0,
+    -6, 0,  6,  0, 1, 0,
+  ]);
+
+  // GPU Buffers
+  const makeBuf = (arr, usage) => {
+    const buf = device.createBuffer({ size: Math.max(16, (arr.byteLength + 3) & ~3), usage, mappedAtCreation: true });
+    new arr.constructor(buf.getMappedRange()).set(arr);
+    buf.unmap();
+    return buf;
+  };
+
+  const floorVB = makeBuf(floorVerts, GPUBufferUsage.VERTEX);
+  const pitVB = makeBuf(pitMesh.vertexData, GPUBufferUsage.VERTEX);
+  const pitIB = makeBuf(pitMesh.indices, GPUBufferUsage.INDEX);
+  const peachIB = makeBuf(renderMesh.indices, GPUBufferUsage.INDEX);
+  const bubbleIB = makeBuf(bubbleData.indices, GPUBufferUsage.INDEX);
+
+  const peachVertexCPU = new Float32Array(renderMesh.numVerts * 12);
+  // Fill static restPos & matWeights once
+  for (let i = 0; i < renderMesh.numVerts; i++) {
+    peachVertexCPU[i * 12 + 6]  = renderMesh.restPos[i * 3];
+    peachVertexCPU[i * 12 + 7]  = renderMesh.restPos[i * 3 + 1];
+    peachVertexCPU[i * 12 + 8]  = renderMesh.restPos[i * 3 + 2];
+    peachVertexCPU[i * 12 + 9]  = renderMesh.matWeights[i * 3];
+    peachVertexCPU[i * 12 + 10] = renderMesh.matWeights[i * 3 + 1];
+    peachVertexCPU[i * 12 + 11] = renderMesh.matWeights[i * 3 + 2];
+  }
+  const peachVB = device.createBuffer({
+    size: peachVertexCPU.byteLength,
+    usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST,
+  });
+
+  const bubbleVB = device.createBuffer({
+    size: bubbleData.vertexData.byteLength,
+    usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST,
+  });
+
+  const wireCPU = new Float32Array(physics.edges.length * 3);
+  const wireVB = device.createBuffer({
+    size: wireCPU.byteLength,
+    usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST,
+  });
+
+  // Uniform buffer: 6 mat4 (96 floats) + 4 vec4 (16 floats) = 112 floats = 448 bytes
+  const uniformCPU = new Float32Array(112);
+  const uniformBuf = device.createBuffer({
+    size: uniformCPU.byteLength,
+    usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
+  });
+
+  // High-res Shadow Map (1536) & Contact AO Map (512)
+  const shadowTex = device.createTexture({
+    size: [1536, 1536],
+    format: 'depth24plus',
+    usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
+  });
+  const aoTex = device.createTexture({
+    size: [512, 512],
+    format: 'rgba16float',
+    usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
+  });
+  const aoDepthTex = device.createTexture({
+    size: [512, 512],
+    format: 'depth24plus',
+    usage: GPUTextureUsage.RENDER_ATTACHMENT,
+  });
+
+  const shadowSamp = device.createSampler({ compare: 'less', magFilter: 'linear', minFilter: 'linear' });
+  const linSamp = device.createSampler({ magFilter: 'linear', minFilter: 'linear' });
+
+  // Screen-sized render targets (recreated on resize, with 4x MSAA on final composite)
+  let sceneColorTex, sceneDepthTex, thickTex, mainDepthTex, msaaColorTex, msaaDepthTex;
+  let sceneBG1, jellyBG1, blitBG0;
+  let curW = 1, curH = 1;
+
+  // Layouts & Pipelines
+  const frameBGL = device.createBindGroupLayout({
+    entries: [{ binding: 0, visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, buffer: { type: 'uniform' } }],
+  });
+  const frameBG = device.createBindGroup({
+    layout: frameBGL,
+    entries: [{ binding: 0, resource: { buffer: uniformBuf } }],
+  });
+
+  const sceneBGL1 = device.createBindGroupLayout({
+    entries: [
+      { binding: 0, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'depth' } },
+      { binding: 1, visibility: GPUShaderStage.FRAGMENT, sampler: { type: 'comparison' } },
+      { binding: 2, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'float' } },
+      { binding: 3, visibility: GPUShaderStage.FRAGMENT, sampler: { type: 'filtering' } },
+    ],
+  });
+  sceneBG1 = device.createBindGroup({
+    layout: sceneBGL1,
+    entries: [
+      { binding: 0, resource: shadowTex.createView() },
+      { binding: 1, resource: shadowSamp },
+      { binding: 2, resource: aoTex.createView() },
+      { binding: 3, resource: linSamp },
+    ],
+  });
+
+  const jellyBGL1 = device.createBindGroupLayout({
+    entries: [
+      { binding: 0, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'float' } },
+      { binding: 1, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'float' } },
+      { binding: 2, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'float' } },
+      { binding: 3, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'depth' } },
+      { binding: 4, visibility: GPUShaderStage.FRAGMENT, sampler: { type: 'comparison' } },
+      { binding: 5, visibility: GPUShaderStage.FRAGMENT, sampler: { type: 'filtering' } },
+    ],
+  });
+
+  const blitBGL = device.createBindGroupLayout({
+    entries: [
+      { binding: 0, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'float' } },
+      { binding: 1, visibility: GPUShaderStage.FRAGMENT, sampler: { type: 'filtering' } },
+    ],
+  });
+
+  const modShadow = device.createShaderModule({ code: SHADOW_WGSL });
+  const modAO = device.createShaderModule({ code: CONTACT_AO_WGSL });
+  const modScene = device.createShaderModule({ code: SCENE_WGSL });
+  const modThick = device.createShaderModule({ code: THICKNESS_WGSL });
+  const modJelly = device.createShaderModule({ code: JELLY_WGSL });
+  const modWire = device.createShaderModule({ code: WIRE_WGSL });
+  const modBlit = device.createShaderModule({ code: BLIT_WGSL });
+
+  const framePipeLayout = device.createPipelineLayout({ bindGroupLayouts: [frameBGL] });
+  const scenePipeLayout = device.createPipelineLayout({ bindGroupLayouts: [frameBGL, sceneBGL1] });
+  const jellyPipeLayout = device.createPipelineLayout({ bindGroupLayouts: [frameBGL, jellyBGL1] });
+  const blitPipeLayout  = device.createPipelineLayout({ bindGroupLayouts: [blitBGL] });
+
+  const posLayoutPeach = { arrayStride: 48, attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x3' }] };
+  const posLayoutPit   = { arrayStride: 32, attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x3' }] };
+
+  const pipeShadowPeach = device.createRenderPipeline({
+    layout: framePipeLayout,
+    vertex: { module: modShadow, entryPoint: 'vs_peach', buffers: [posLayoutPeach] },
+    primitive: { topology: 'triangle-list', cullMode: 'back' },
+    depthStencil: { format: 'depth24plus', depthWriteEnabled: true, depthCompare: 'less' },
+  });
+  const pipeShadowPit = device.createRenderPipeline({
+    layout: framePipeLayout,
+    vertex: { module: modShadow, entryPoint: 'vs_pit', buffers: [posLayoutPit] },
+    primitive: { topology: 'triangle-list', cullMode: 'back' },
+    depthStencil: { format: 'depth24plus', depthWriteEnabled: true, depthCompare: 'less' },
+  });
+
+  const pipeAOPeach = device.createRenderPipeline({
+    layout: framePipeLayout,
+    vertex: { module: modAO, entryPoint: 'vs_peach', buffers: [posLayoutPeach] },
+    fragment: { module: modAO, entryPoint: 'fs_ao', targets: [{ format: 'rgba16float' }] },
+    primitive: { topology: 'triangle-list', cullMode: 'none' },
+    depthStencil: { format: 'depth24plus', depthWriteEnabled: true, depthCompare: 'less' },
+  });
+  const pipeAOPit = device.createRenderPipeline({
+    layout: framePipeLayout,
+    vertex: { module: modAO, entryPoint: 'vs_pit', buffers: [posLayoutPit] },
+    fragment: { module: modAO, entryPoint: 'fs_ao', targets: [{ format: 'rgba16float' }] },
+    primitive: { topology: 'triangle-list', cullMode: 'none' },
+    depthStencil: { format: 'depth24plus', depthWriteEnabled: true, depthCompare: 'less' },
+  });
+
+  const sceneTargets = [{ format: 'rgba16float' }, { format: 'rgba16float' }];
+  const pipeFloor = device.createRenderPipeline({
+    layout: scenePipeLayout,
+    vertex: {
+      module: modScene, entryPoint: 'vs_floor',
+      buffers: [{ arrayStride: 24, attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x3' }] }],
+    },
+    fragment: { module: modScene, entryPoint: 'fs_floor', targets: sceneTargets },
+    primitive: { topology: 'triangle-list', cullMode: 'none' },
+    depthStencil: { format: 'depth24plus', depthWriteEnabled: true, depthCompare: 'less' },
+  });
+  const pipePit = device.createRenderPipeline({
+    layout: scenePipeLayout,
+    vertex: {
+      module: modScene, entryPoint: 'vs_pit',
+      buffers: [{
+        arrayStride: 32,
+        attributes: [
+          { shaderLocation: 0, offset: 0, format: 'float32x3' },
+          { shaderLocation: 1, offset: 12, format: 'float32x3' },
+          { shaderLocation: 2, offset: 24, format: 'float32' },
+          { shaderLocation: 3, offset: 28, format: 'float32' },
+        ],
+      }],
+    },
+    fragment: { module: modScene, entryPoint: 'fs_pit', targets: sceneTargets },
+    primitive: { topology: 'triangle-list', cullMode: 'back' },
+    depthStencil: { format: 'depth24plus', depthWriteEnabled: true, depthCompare: 'less' },
+  });
+  const pipeBubble = device.createRenderPipeline({
+    layout: scenePipeLayout,
+    vertex: {
+      module: modScene, entryPoint: 'vs_bubble',
+      buffers: [{
+        arrayStride: 24,
+        attributes: [
+          { shaderLocation: 0, offset: 0, format: 'float32x3' },
+          { shaderLocation: 1, offset: 12, format: 'float32x3' },
+        ],
+      }],
+    },
+    fragment: { module: modScene, entryPoint: 'fs_bubble', targets: sceneTargets },
+    primitive: { topology: 'triangle-list', cullMode: 'back' },
+    depthStencil: { format: 'depth24plus', depthWriteEnabled: true, depthCompare: 'less' },
+  });
+
+  const addBlend = {
+    color: { srcFactor: 'one', dstFactor: 'one', operation: 'add' },
+    alpha: { srcFactor: 'one', dstFactor: 'one', operation: 'add' },
+  };
+  const pipeThickBack = device.createRenderPipeline({
+    layout: framePipeLayout,
+    vertex: { module: modThick, entryPoint: 'vs_thick', buffers: [posLayoutPeach] },
+    fragment: { module: modThick, entryPoint: 'fs_back', targets: [{ format: 'rgba16float', blend: addBlend }] },
+    primitive: { topology: 'triangle-list', cullMode: 'front' },
+  });
+  const pipeThickFront = device.createRenderPipeline({
+    layout: framePipeLayout,
+    vertex: { module: modThick, entryPoint: 'vs_thick', buffers: [posLayoutPeach] },
+    fragment: { module: modThick, entryPoint: 'fs_front', targets: [{ format: 'rgba16float', blend: addBlend }] },
+    primitive: { topology: 'triangle-list', cullMode: 'back' },
+  });
+
+  const pipeBlit = device.createRenderPipeline({
+    layout: blitPipeLayout,
+    vertex: { module: modBlit, entryPoint: 'vs_blit' },
+    fragment: { module: modBlit, entryPoint: 'fs_blit', targets: [{ format }] },
+    primitive: { topology: 'triangle-list' },
+    multisample: { count: 4 },
+    depthStencil: { format: 'depth24plus', depthWriteEnabled: false, depthCompare: 'always' },
+  });
+
+  const pipeJelly = device.createRenderPipeline({
+    layout: jellyPipeLayout,
+    vertex: {
+      module: modJelly, entryPoint: 'vs_jelly',
+      buffers: [{
+        arrayStride: 48,
+        attributes: [
+          { shaderLocation: 0, offset: 0, format: 'float32x3' },
+          { shaderLocation: 1, offset: 12, format: 'float32x3' },
+          { shaderLocation: 2, offset: 24, format: 'float32x3' },
+          { shaderLocation: 3, offset: 36, format: 'float32x3' },
+        ],
+      }],
+    },
+    fragment: { module: modJelly, entryPoint: 'fs_jelly', targets: [{ format }] },
+    primitive: { topology: 'triangle-list', cullMode: 'back' },
+    multisample: { count: 4 },
+    depthStencil: { format: 'depth24plus', depthWriteEnabled: true, depthCompare: 'less' },
+  });
+
+  const pipeWire = device.createRenderPipeline({
+    layout: framePipeLayout,
+    vertex: {
+      module: modWire, entryPoint: 'vs_wire',
+      buffers: [{ arrayStride: 12, attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x3' }] }],
+    },
+    fragment: {
+      module: modWire, entryPoint: 'fs_wire',
+      targets: [{
+        format,
+        blend: {
+          color: { srcFactor: 'src-alpha', dstFactor: 'one-minus-src-alpha', operation: 'add' },
+          alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha', operation: 'add' },
+        },
+      }],
+    },
+    primitive: { topology: 'line-list' },
+    multisample: { count: 4 },
+    depthStencil: { format: 'depth24plus', depthWriteEnabled: false, depthCompare: 'less-equal' },
+  });
+
+  function resize() {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+    const w = Math.max(1, Math.floor(window.innerWidth * dpr));
+    const h = Math.max(1, Math.floor(window.innerHeight * dpr));
+    if (w === curW && h === curH) return;
+    curW = w; curH = h;
+    canvas.width = w; canvas.height = h;
+    ctx.configure({ device, format, alphaMode: 'opaque' });
+
+    if (sceneColorTex) sceneColorTex.destroy();
+    if (sceneDepthTex) sceneDepthTex.destroy();
+    if (thickTex) thickTex.destroy();
+    if (mainDepthTex) mainDepthTex.destroy();
+    if (msaaColorTex) msaaColorTex.destroy();
+    if (msaaDepthTex) msaaDepthTex.destroy();
+
+    sceneColorTex = device.createTexture({ size: [w, h], format: 'rgba16float', usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING });
+    sceneDepthTex = device.createTexture({ size: [w, h], format: 'rgba16float', usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING });
+    thickTex      = device.createTexture({ size: [w, h], format: 'rgba16float', usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING });
+    mainDepthTex  = device.createTexture({ size: [w, h], format: 'depth24plus', usage: GPUTextureUsage.RENDER_ATTACHMENT });
+    msaaColorTex  = device.createTexture({ size: [w, h], sampleCount: 4, format, usage: GPUTextureUsage.RENDER_ATTACHMENT });
+    msaaDepthTex  = device.createTexture({ size: [w, h], sampleCount: 4, format: 'depth24plus', usage: GPUTextureUsage.RENDER_ATTACHMENT });
+
+    jellyBG1 = device.createBindGroup({
+      layout: jellyBGL1,
+      entries: [
+        { binding: 0, resource: sceneColorTex.createView() },
+        { binding: 1, resource: sceneDepthTex.createView() },
+        { binding: 2, resource: thickTex.createView() },
+        { binding: 3, resource: shadowTex.createView() },
+        { binding: 4, resource: shadowSamp },
+        { binding: 5, resource: linSamp },
+      ],
+    });
+    blitBG0 = device.createBindGroup({
+      layout: blitBGL,
+      entries: [
+        { binding: 0, resource: sceneColorTex.createView() },
+        { binding: 1, resource: linSamp },
+      ],
+    });
+  }
+  resize();
+  window.addEventListener('resize', resize);
+
+  // ============================================================================
+  // 10. DEFORM RENDER MESH + PER-FRAME NORMAL SMOOTHING + BUBBLES
+  // ============================================================================
+  const rawNorm = new Float32Array(renderMesh.numVerts * 3);
+  const smoothNorm = new Float32Array(renderMesh.numVerts * 3);
+
+  function updateDeformedGeometry() {
+    const sp = physics.pos;
+    const st = simMesh.tets;
+    const et = renderMesh.embedTet;
+    const ew = renderMesh.embedW;
+    const nv = renderMesh.numVerts;
+
+    for (let i = 0; i < nv; i++) {
+      const t = et[i] * 4;
+      const a0 = st[t] * 3, a1 = st[t + 1] * 3, a2 = st[t + 2] * 3, a3 = st[t + 3] * 3;
+      const w0 = ew[i * 4], w1 = ew[i * 4 + 1], w2 = ew[i * 4 + 2], w3 = ew[i * 4 + 3];
+      peachVertexCPU[i * 12]     = sp[a0]     * w0 + sp[a1]     * w1 + sp[a2]     * w2 + sp[a3]     * w3;
+      peachVertexCPU[i * 12 + 1] = Math.max(0.0, sp[a0 + 1] * w0 + sp[a1 + 1] * w1 + sp[a2 + 1] * w2 + sp[a3 + 1] * w3);
+      peachVertexCPU[i * 12 + 2] = sp[a0 + 2] * w0 + sp[a1 + 2] * w1 + sp[a2 + 2] * w2 + sp[a3 + 2] * w3;
+    }
+
+    // Compute per-vertex face-weighted normals
+    rawNorm.fill(0);
+    const idx = renderMesh.indices;
+    for (let i = 0; i < idx.length; i += 3) {
+      const i0 = idx[i], i1 = idx[i + 1], i2 = idx[i + 2];
+      const ax = peachVertexCPU[i0 * 12], ay = peachVertexCPU[i0 * 12 + 1], az = peachVertexCPU[i0 * 12 + 2];
+      const ux = peachVertexCPU[i1 * 12] - ax, uy = peachVertexCPU[i1 * 12 + 1] - ay, uz = peachVertexCPU[i1 * 12 + 2] - az;
+      const vx = peachVertexCPU[i2 * 12] - ax, vy = peachVertexCPU[i2 * 12 + 1] - ay, vz = peachVertexCPU[i2 * 12 + 2] - az;
+      const nx0 = uy * vz - uz * vy, ny0 = uz * vx - ux * vz, nz0 = ux * vy - uy * vx;
+      rawNorm[i0 * 3] += nx0; rawNorm[i0 * 3 + 1] += ny0; rawNorm[i0 * 3 + 2] += nz0;
+      rawNorm[i1 * 3] += nx0; rawNorm[i1 * 3 + 1] += ny0; rawNorm[i1 * 3 + 2] += nz0;
+      rawNorm[i2 * 3] += nx0; rawNorm[i2 * 3 + 1] += ny0; rawNorm[i2 * 3 + 2] += nz0;
+    }
+    for (let i = 0; i < nv; i++) {
+      const l = Math.hypot(rawNorm[i * 3], rawNorm[i * 3 + 1], rawNorm[i * 3 + 2]) || 1;
+      rawNorm[i * 3] /= l; rawNorm[i * 3 + 1] /= l; rawNorm[i * 3 + 2] /= l;
+    }
+
+    // Per-frame Laplacian normal smoothing pass (prevents tetrahedral facet distortion in reflections)
+    const offs = renderMesh.adjOffsets, list = renderMesh.adjList;
+    for (let i = 0; i < nv; i++) {
+      const start = offs[i], end = offs[i + 1];
+      let sx = rawNorm[i * 3] * 2.0, sy = rawNorm[i * 3 + 1] * 2.0, sz = rawNorm[i * 3 + 2] * 2.0;
+      for (let k = start; k < end; k++) {
+        const n = list[k] * 3;
+        sx += rawNorm[n]; sy += rawNorm[n + 1]; sz += rawNorm[n + 2];
+      }
+      const l = Math.hypot(sx, sy, sz) || 1;
+      peachVertexCPU[i * 12 + 3] = sx / l;
+      peachVertexCPU[i * 12 + 4] = sy / l;
+      peachVertexCPU[i * 12 + 5] = sz / l;
+    }
+    device.queue.writeBuffer(peachVB, 0, peachVertexCPU);
+
+    // Update suspended micro-bubbles
+    const bv = bubbleData.vertexData;
+    const rawV = bubbleData.rawV;
+    let ptr = 0;
+    for (const b of bubbleData.bubbles) {
+      const t = b.tet * 4;
+      const a0 = st[t] * 3, a1 = st[t + 1] * 3, a2 = st[t + 2] * 3, a3 = st[t + 3] * 3;
+      const [w0, w1, w2, w3] = b.w;
+      const cx = sp[a0]     * w0 + sp[a1]     * w1 + sp[a2]     * w2 + sp[a3]     * w3;
+      const cy = sp[a0 + 1] * w0 + sp[a1 + 1] * w1 + sp[a2 + 1] * w2 + sp[a3 + 1] * w3;
+      const cz = sp[a0 + 2] * w0 + sp[a1 + 2] * w1 + sp[a2 + 2] * w2 + sp[a3 + 2] * w3;
+      const r = b.radius;
+      for (let k = 0; k < rawV.length; k++) {
+        const v = rawV[k];
+        bv[ptr++] = cx + v[0] * r; bv[ptr++] = cy + v[1] * r; bv[ptr++] = cz + v[2] * r;
+        bv[ptr++] = v[0];          bv[ptr++] = v[1];          bv[ptr++] = v[2];
+      }
+    }
+    device.queue.writeBuffer(bubbleVB, 0, bv);
+
+    // Update simulation mesh wireframe if visible
+    if (state.showMesh) {
+      const edges = physics.edges;
+      for (let i = 0; i < edges.length; i++) {
+        const p3 = edges[i] * 3;
+        wireCPU[i * 3]     = sp[p3];
+        wireCPU[i * 3 + 1] = sp[p3 + 1];
+        wireCPU[i * 3 + 2] = sp[p3 + 2];
+      }
+      device.queue.writeBuffer(wireVB, 0, wireCPU);
+    }
+  }
+
+  // ============================================================================
+  // 11. CAMERA, RAYCASTING & INTERACTION
+  // ============================================================================
+  const cam = { yaw: 0.62, pitch: 0.56, dist: 4.18, target: [0.0, 0.34, 0.0] };
+  const state = { cultivar: 0, paused: false, slow: false, showMesh: false };
+
+  const viewM = mat4Identity(), projM = mat4Identity(), viewProjM = mat4Identity(), invViewProjM = mat4Identity();
+  const lightView = mat4Identity(), lightProj = mat4Identity(), lightVP = mat4Identity();
+  const aoView = mat4Identity(), aoProj = mat4Identity(), aoVP = mat4Identity();
+  const pitModelM = mat4Identity();
+  const lightDir = [0.58, 1.0, 0.46];
+  { const l = Math.hypot(...lightDir); lightDir[0] /= l; lightDir[1] /= l; lightDir[2] /= l; }
+
+  mat4LookAt(lightView, [lightDir[0] * 4.5, lightDir[1] * 4.5, lightDir[2] * 4.5], [0, 0.35, 0], [0, 1, 0]);
+  mat4Ortho(lightProj, -2.5, 2.5, -2.5, 2.5, 0.5, 10.0);
+  mat4Multiply(lightVP, lightProj, lightView);
+
+  // Bottom-up ortho camera from just below floor looking +Y to measure exact contact height
+  mat4LookAt(aoView, [0, -0.05, 0], [0, 1.0, 0], [0, 0, -1]);
+  mat4Ortho(aoProj, -2.6, 2.6, -2.6, 2.6, 0.01, 2.5);
+  mat4Multiply(aoVP, aoProj, aoView);
+
+  function getCameraPos() {
+    const cp = Math.cos(cam.pitch), sp = Math.sin(cam.pitch);
+    return [
+      cam.target[0] + Math.sin(cam.yaw) * cp * cam.dist,
+      cam.target[1] + sp * cam.dist,
+      cam.target[2] + Math.cos(cam.yaw) * cp * cam.dist,
+    ];
+  }
+
+  function screenToRay(clientX, clientY) {
+    const rect = canvas.getBoundingClientRect();
+    const nx = ((clientX - rect.left) / rect.width) * 2 - 1;
+    const ny = 1 - ((clientY - rect.top) / rect.height) * 2;
+    const nearP = [nx, ny, 0, 1], farP = [nx, ny, 1, 1];
+    const unproj = (p) => {
+      const m = invViewProjM;
+      const x = m[0]*p[0] + m[4]*p[1] + m[8]*p[2]  + m[12]*p[3];
+      const y = m[1]*p[0] + m[5]*p[1] + m[9]*p[2]  + m[13]*p[3];
+      const z = m[2]*p[0] + m[6]*p[1] + m[10]*p[2] + m[14]*p[3];
+      const w = m[3]*p[0] + m[7]*p[1] + m[11]*p[2] + m[15]*p[3];
+      return [x / w, y / w, z / w];
+    };
+    const p0 = unproj(nearP), p1 = unproj(farP);
+    const dx = p1[0] - p0[0], dy = p1[1] - p0[1], dz = p1[2] - p0[2];
+    const l = Math.hypot(dx, dy, dz) || 1;
+    return { o: p0, d: [dx / l, dy / l, dz / l] };
+  }
+
+  let dragMode = null; // 'orbit' | 'grab'
+  let lastMouse = [0, 0];
+  let grabPlaneD = 0;
+  let grabPlaneN = [0, 0, 1];
+
+  function intersectGrabPlane(ray) {
+    const denom = ray.d[0]*grabPlaneN[0] + ray.d[1]*grabPlaneN[1] + ray.d[2]*grabPlaneN[2];
+    if (Math.abs(denom) < 1e-5) return physics.grab.target.slice();
+    const t = (grabPlaneD - (ray.o[0]*grabPlaneN[0] + ray.o[1]*grabPlaneN[1] + ray.o[2]*grabPlaneN[2])) / denom;
+    return [
+      ray.o[0] + ray.d[0] * t,
+      Math.max(0.08, ray.o[1] + ray.d[1] * t),
+      ray.o[2] + ray.d[2] * t,
+    ];
+  }
+
+  canvas.addEventListener('pointerdown', (e) => {
+    canvas.setPointerCapture(e.pointerId);
+    lastMouse = [e.clientX, e.clientY];
+    if (e.button !== 0) { dragMode = 'orbit'; return; }
+
+    const ray = screenToRay(e.clientX, e.clientY);
+    const camPos = getCameraPos();
+    const viewDir = [cam.target[0] - camPos[0], cam.target[1] - camPos[1], cam.target[2] - camPos[2]];
+    const vl = Math.hypot(...viewDir) || 1;
+    grabPlaneN = [viewDir[0] / vl, viewDir[1] / vl, viewDir[2] / vl];
+
+    // 1. Test Pit hit first (raymarch pit SDF)
+    const vTmp = new Float32Array(3);
+    let pitHitT = 1e9;
+    let pitHitWorld = null;
+    for (let t = 0.2; t < 8.0; ) {
+      const px = ray.o[0] + ray.d[0] * t - physics.pitPos[0];
+      const py = ray.o[1] + ray.d[1] * t - physics.pitPos[1];
+      const pz = ray.o[2] + ray.d[2] * t - physics.pitPos[2];
+      quatInvRotateVec(physics.pitQuat, px, py, pz, vTmp);
+      const d = pitBaseSDF(vTmp[0], vTmp[1], vTmp[2]);
+      if (d < 0.025) {
+        pitHitT = t;
+        pitHitWorld = [ray.o[0] + ray.d[0] * t, ray.o[1] + ray.d[1] * t, ray.o[2] + ray.d[2] * t];
+        break;
+      }
+      t += Math.max(0.03, d * 0.8);
+    }
+
+    // 2. Test Jelly particle hit
+    let jellyHitT = 1e9;
+    let jellyHitPos = null;
+    for (let i = 0; i < physics.N; i++) {
+      const px = physics.pos[i * 3], py = physics.pos[i * 3 + 1], pz = physics.pos[i * 3 + 2];
+      const ocx = px - ray.o[0], ocy = py - ray.o[1], ocz = pz - ray.o[2];
+      const proj = ocx * ray.d[0] + ocy * ray.d[1] + ocz * ray.d[2];
+      if (proj < 0) continue;
+      const dist2 = (ocx - ray.d[0] * proj) ** 2 + (ocy - ray.d[1] * proj) ** 2 + (ocz - ray.d[2] * proj) ** 2;
+      if (dist2 < 0.022 && proj < jellyHitT) {
+        jellyHitT = proj;
+        jellyHitPos = [px, py, pz];
+      }
+    }
+
+    if (pitHitWorld && pitHitT <= jellyHitT + 0.08) {
+      dragMode = 'grab';
+      canvas.classList.add('dragging');
+      physics.grab.active = true;
+      physics.grab.type = 'pit';
+      physics.grab.target = pitHitWorld.slice();
+      physics.grab.prevTarget = pitHitWorld.slice();
+      physics.grab.throwVel = [0, 0, 0];
+      quatInvRotateVec(physics.pitQuat,
+        pitHitWorld[0] - physics.pitPos[0],
+        pitHitWorld[1] - physics.pitPos[1],
+        pitHitWorld[2] - physics.pitPos[2],
+        vTmp);
+      physics.grab.pitLocalGrab = [vTmp[0], vTmp[1], vTmp[2]];
+      grabPlaneD = pitHitWorld[0]*grabPlaneN[0] + pitHitWorld[1]*grabPlaneN[1] + pitHitWorld[2]*grabPlaneN[2];
+    } else if (jellyHitPos) {
+      dragMode = 'grab';
+      canvas.classList.add('dragging');
+      physics.grab.active = true;
+      physics.grab.type = 'jelly';
+      physics.grab.target = jellyHitPos.slice();
+      physics.grab.prevTarget = jellyHitPos.slice();
+      physics.grab.twistAngle = 0;
+      physics.grab.nodes = [];
+      for (let i = 0; i < physics.N; i++) {
+        const rx = physics.pos[i * 3] - jellyHitPos[0];
+        const ry = physics.pos[i * 3 + 1] - jellyHitPos[1];
+        const rz = physics.pos[i * 3 + 2] - jellyHitPos[2];
+        const d2 = rx * rx + ry * ry + rz * rz;
+        if (d2 < 0.22) {
+          physics.grab.nodes.push({ idx: i, weight: Math.exp(-d2 * 9.5), restOffset: [rx, ry, rz] });
+        }
+      }
+      grabPlaneD = jellyHitPos[0]*grabPlaneN[0] + jellyHitPos[1]*grabPlaneN[1] + jellyHitPos[2]*grabPlaneN[2];
+    } else {
+      dragMode = 'orbit';
+      canvas.classList.add('dragging');
+    }
+  });
+
+  canvas.addEventListener('pointermove', (e) => {
+    if (!dragMode) return;
+    const dx = e.clientX - lastMouse[0];
+    const dy = e.clientY - lastMouse[1];
+    lastMouse = [e.clientX, e.clientY];
+
+    if (dragMode === 'orbit') {
+      cam.yaw -= dx * 0.0065;
+      cam.pitch = clamp(cam.pitch + dy * 0.0065, 0.10, 1.48);
+    } else if (dragMode === 'grab') {
+      const ray = screenToRay(e.clientX, e.clientY);
+      const next = intersectGrabPlane(ray);
+      physics.grab.throwVel = [
+        (next[0] - physics.grab.target[0]) * 38,
+        (next[1] - physics.grab.target[1]) * 38,
+        (next[2] - physics.grab.target[2]) * 38,
+      ];
+      physics.grab.prevTarget = physics.grab.target;
+      physics.grab.target = next;
+      // Impart gentle twist proportional to horizontal drag
+      if (physics.grab.type === 'jelly') {
+        physics.grab.twistAngle = clamp(physics.grab.twistAngle + dx * 0.0045, -0.75, 0.75);
+      }
+    }
+  });
+
+  const endDrag = () => {
+    if (dragMode === 'grab' && physics.grab.type === 'pit') {
+      // Throw pit with clamped release velocity
+      const v = physics.grab.throwVel;
+      const spd = Math.hypot(v[0], v[1], v[2]);
+      const maxSpd = 6.5;
+      const sc = spd > maxSpd ? maxSpd / spd : 1;
+      physics.pitVel[0] = v[0] * sc;
+      physics.pitVel[1] = v[1] * sc;
+      physics.pitVel[2] = v[2] * sc;
+    }
+    physics.grab.active = false;
+    physics.grab.type = null;
+    dragMode = null;
+    canvas.classList.remove('dragging');
+  };
+  canvas.addEventListener('pointerup', endDrag);
+  canvas.addEventListener('pointercancel', endDrag);
+  canvas.addEventListener('wheel', (e) => {
+    e.preventDefault();
+    cam.dist = clamp(cam.dist * (1 + e.deltaY * 0.0009), 1.9, 6.8);
+  }, { passive: false });
+
+  // ============================================================================
+  // 12. UI BINDINGS
+  // ============================================================================
+  const cultNotes = ['天鹅绒果皮 · 金黄果肉', '天鹅绒果皮 · 玉白果肉', '光滑油皮 · 琥珀果肉'];
+  document.querySelectorAll('#cultivar-group .seg-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('#cultivar-group .seg-btn').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      state.cultivar = parseInt(btn.dataset.cultivar, 10);
+      document.getElementById('cultivar-note').textContent = cultNotes[state.cultivar];
+    });
+  });
+
+  document.getElementById('btn-nudge').addEventListener('click', () => physics.nudge());
+  document.getElementById('btn-reset').addEventListener('click', () => physics.reset());
+  const btnPit = document.getElementById('btn-pit');
+  btnPit.addEventListener('click', () => physics.popOrSeatPit());
+
+  const btnPause = document.getElementById('btn-pause');
+  btnPause.addEventListener('click', () => {
+    state.paused = !state.paused;
+    btnPause.classList.toggle('active', state.paused);
+    btnPause.textContent = state.paused ? '继续 Resume' : '暂停 Pause';
+  });
+
+  const btnSlow = document.getElementById('btn-slow');
+  btnSlow.addEventListener('click', () => {
+    state.slow = !state.slow;
+    btnSlow.classList.toggle('active', state.slow);
+  });
+
+  const btnMesh = document.getElementById('btn-mesh');
+  btnMesh.addEventListener('click', () => {
+    state.showMesh = !state.showMesh;
+    btnMesh.classList.toggle('active', state.showMesh);
+  });
+
+  const sldStiff = document.getElementById('sld-stiff');
+  const lblStiff = document.getElementById('lbl-stiff');
+  sldStiff.addEventListener('input', () => {
+    physics.stiffness = parseFloat(sldStiff.value);
+    lblStiff.textContent = physics.stiffness.toFixed(2);
+  });
+
+  const sldDamp = document.getElementById('sld-damp');
+  const lblDamp = document.getElementById('lbl-damp');
+  sldDamp.addEventListener('input', () => {
+    physics.damping = parseFloat(sldDamp.value);
+    lblDamp.textContent = physics.damping.toFixed(2);
+  });
+
+  // ============================================================================
+  // 13. RENDER LOOP
+  // ============================================================================
+  const elVol = document.getElementById('val-vol');
+  const elGrip = document.getElementById('val-grip');
+  const elFps = document.getElementById('val-fps');
+  const elPitState = document.getElementById('pit-state-label');
+
+  let frameCount = 0, lastFpsTime = performance.now();
+  const pitR = new Float32Array(9);
+
+  // Initial geometry upload
+  updateDeformedGeometry();
+  document.getElementById('loading').classList.add('hidden');
+
+  function frame(now) {
+    requestAnimationFrame(frame);
+
+    // Step XPBD physics (60 Hz, 10 substeps; 1/4 speed when toggled)
+    if (!state.paused) {
+      const dtSim = state.slow ? (1.0 / 240.0) : (1.0 / 60.0);
+      physics.step(dtSim, 10);
+    }
+    updateDeformedGeometry();
+
+    // Update camera & uniforms
+    const camPos = getCameraPos();
+    mat4LookAt(viewM, camPos, cam.target, [0, 1, 0]);
+    mat4Perspective(projM, 0.68, curW / curH, 0.08, 25.0);
+    mat4Multiply(viewProjM, projM, viewM);
+    mat4Invert(invViewProjM, viewProjM);
+
+    // Pit model matrix
+    quatToMat3(physics.pitQuat, pitR);
+    pitModelM[0] = pitR[0]; pitModelM[1] = pitR[3]; pitModelM[2]  = pitR[6]; pitModelM[3]  = 0;
+    pitModelM[4] = pitR[1]; pitModelM[5] = pitR[4]; pitModelM[6]  = pitR[7]; pitModelM[7]  = 0;
+    pitModelM[8] = pitR[2]; pitModelM[9] = pitR[5]; pitModelM[10] = pitR[8]; pitModelM[11] = 0;
+    pitModelM[12] = physics.pitPos[0]; pitModelM[13] = physics.pitPos[1]; pitModelM[14] = physics.pitPos[2]; pitModelM[15] = 1;
+
+    uniformCPU.set(viewProjM, 0);
+    uniformCPU.set(viewM, 16);
+    uniformCPU.set(invViewProjM, 32);
+    uniformCPU.set(lightVP, 48);
+    uniformCPU.set(aoVP, 64);
+    uniformCPU.set(pitModelM, 80);
+    uniformCPU.set([camPos[0], camPos[1], camPos[2], 1.0], 96);
+    uniformCPU.set([lightDir[0], lightDir[1], lightDir[2], 0.0], 100);
+    uniformCPU.set([curW, curH, 0.08, 25.0], 104);
+    uniformCPU.set([state.cultivar, now * 0.001, state.showMesh ? 1 : 0, 0], 108);
+    device.queue.writeBuffer(uniformBuf, 0, uniformCPU);
+
+    const enc = device.createCommandEncoder();
+
+    // Pass 1: Shadow Map
+    {
+      const pass = enc.beginRenderPass({
+        colorAttachments: [],
+        depthStencilAttachment: {
+          view: shadowTex.createView(),
+          depthClearValue: 1.0, depthLoadOp: 'clear', depthStoreOp: 'store',
+        },
+      });
+      pass.setBindGroup(0, frameBG);
+      pass.setPipeline(pipeShadowPeach);
+      pass.setVertexBuffer(0, peachVB);
+      pass.setIndexBuffer(peachIB, 'uint32');
+      pass.drawIndexed(renderMesh.indices.length);
+
+      pass.setPipeline(pipeShadowPit);
+      pass.setVertexBuffer(0, pitVB);
+      pass.setIndexBuffer(pitIB, 'uint32');
+      pass.drawIndexed(pitMesh.indices.length);
+      pass.end();
+    }
+
+    // Pass 2: Contact AO Map
+    {
+      const pass = enc.beginRenderPass({
+        colorAttachments: [{
+          view: aoTex.createView(),
+          clearValue: { r: 10.0, g: 0.0, b: 0.0, a: 0.0 },
+          loadOp: 'clear', storeOp: 'store',
+        }],
+        depthStencilAttachment: {
+          view: aoDepthTex.createView(),
+          depthClearValue: 1.0, depthLoadOp: 'clear', depthStoreOp: 'store',
+        },
+      });
+      pass.setBindGroup(0, frameBG);
+      pass.setPipeline(pipeAOPeach);
+      pass.setVertexBuffer(0, peachVB);
+      pass.setIndexBuffer(peachIB, 'uint32');
+      pass.drawIndexed(renderMesh.indices.length);
+
+      pass.setPipeline(pipeAOPit);
+      pass.setVertexBuffer(0, pitVB);
+      pass.setIndexBuffer(pitIB, 'uint32');
+      pass.drawIndexed(pitMesh.indices.length);
+      pass.end();
+    }
+
+    // Pass 3: Scene Opaque + Linear Depth (Floor, Pit, Suspended Bubbles)
+    {
+      const pass = enc.beginRenderPass({
+        colorAttachments: [
+          { view: sceneColorTex.createView(), clearValue: { r: 0.94, g: 0.92, b: 0.88, a: 1 }, loadOp: 'clear', storeOp: 'store' },
+          { view: sceneDepthTex.createView(), clearValue: { r: 25.0, g: 0, b: 0, a: 1 }, loadOp: 'clear', storeOp: 'store' },
+        ],
+        depthStencilAttachment: {
+          view: mainDepthTex.createView(),
+          depthClearValue: 1.0, depthLoadOp: 'clear', depthStoreOp: 'store',
+        },
+      });
+      pass.setBindGroup(0, frameBG);
+      pass.setBindGroup(1, sceneBG1);
+
+      pass.setPipeline(pipeFloor);
+      pass.setVertexBuffer(0, floorVB);
+      pass.draw(6);
+
+      pass.setPipeline(pipePit);
+      pass.setVertexBuffer(0, pitVB);
+      pass.setIndexBuffer(pitIB, 'uint32');
+      pass.drawIndexed(pitMesh.indices.length);
+
+      pass.setPipeline(pipeBubble);
+      pass.setVertexBuffer(0, bubbleVB);
+      pass.setIndexBuffer(bubbleIB, 'uint32');
+      pass.drawIndexed(bubbleData.indices.length);
+      pass.end();
+    }
+
+    // Pass 4: Backface & Frontface Thickness Accumulation
+    {
+      const pass = enc.beginRenderPass({
+        colorAttachments: [{
+          view: thickTex.createView(),
+          clearValue: { r: 0, g: 0, b: 0, a: 0 },
+          loadOp: 'clear', storeOp: 'store',
+        }],
+      });
+      pass.setBindGroup(0, frameBG);
+      pass.setVertexBuffer(0, peachVB);
+      pass.setIndexBuffer(peachIB, 'uint32');
+
+      pass.setPipeline(pipeThickBack);
+      pass.drawIndexed(renderMesh.indices.length);
+
+      pass.setPipeline(pipeThickFront);
+      pass.drawIndexed(renderMesh.indices.length);
+      pass.end();
+    }
+
+    // Pass 5: 4x MSAA Composite Scene -> Swapchain + Refractive Jelly + Optional Wireframe
+    {
+      const swapView = ctx.getCurrentTexture().createView();
+      const pass = enc.beginRenderPass({
+        colorAttachments: [{
+          view: msaaColorTex.createView(),
+          resolveTarget: swapView,
+          clearValue: { r: 0.96, g: 0.95, b: 0.92, a: 1 },
+          loadOp: 'clear', storeOp: 'discard',
+        }],
+        depthStencilAttachment: {
+          view: msaaDepthTex.createView(),
+          depthClearValue: 1.0, depthLoadOp: 'clear', depthStoreOp: 'discard',
+        },
+      });
+
+      // Blit opaque scene background (floor + pit + bubbles)
+      pass.setPipeline(pipeBlit);
+      pass.setBindGroup(0, blitBG0);
+      pass.draw(3);
+
+      // Draw refractive peach jelly with 4x MSAA & linear-depth pit occlusion
+      pass.setPipeline(pipeJelly);
+      pass.setBindGroup(0, frameBG);
+      pass.setBindGroup(1, jellyBG1);
+      pass.setVertexBuffer(0, peachVB);
+      pass.setIndexBuffer(peachIB, 'uint32');
+      pass.drawIndexed(renderMesh.indices.length);
+
+      if (state.showMesh) {
+        pass.setPipeline(pipeWire);
+        pass.setBindGroup(0, frameBG);
+        pass.setVertexBuffer(0, wireVB);
+        pass.draw(physics.edges.length);
+      }
+      pass.end();
+    }
+
+    device.queue.submit([enc.finish()]);
+
+    // Telemetry UI updates
+    frameCount++;
+    if (now - lastFpsTime >= 250) {
+      const fps = Math.round((frameCount * 1000) / (now - lastFpsTime));
+      elFps.textContent = String(fps);
+      elVol.textContent = (physics.volumeRatio * 100).toFixed(1) + '%';
+      const gripPct = physics.grab.active ? 100 : Math.round(physics.bondRatio * 100);
+      elGrip.textContent = gripPct + '%';
+      btnPit.textContent = physics.pitDetached ? '放回果核' : '弹出果核';
+      elPitState.textContent = physics.pitDetached ? '果核已脱离' : (physics.bondRatio < 0.95 ? '粘附过渡中' : '果核已粘附');
+      frameCount = 0;
+      lastFpsTime = now;
+    }
+  }
+
+  requestAnimationFrame(frame);
+}
+
+main().catch(err => {
+  console.error(err);
+  document.getElementById('loading').classList.add('hidden');
+  document.getElementById('fallback-msg').textContent = '初始化失败：' + (err?.message || err);
+  document.getElementById('fallback').style.display = 'flex';
+});
+</script>
+</body>
+</html>
